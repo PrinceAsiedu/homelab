@@ -23,6 +23,8 @@ Read-only audit and documentation consolidation. **No change was made to the run
 - Recorded the SMART findings for `/dev/sda` (health PASSED but marginal: `Load_Cycle_Count` 763,318, `Reallocated_Event_Count` 22,485, `UDMA_CRC_Error_Count` 1,058, `Reported_Uncorrect` 41, ~24,940 power-on hours).
 - Confirmed **no automated backup exists**: no backup timer, no cron job, and only one one-off artifact at `/srv/homelab/backups/authelia/db.sqlite3.2026-11-09`.
 - Rewrote `HOME-SERVER-PLAYBOOK.md` (25 chapters + appendices) and refreshed this changelog and `INFRASTRUCTURE-INVENTORY.md` to the verified state.
+- Adopted the **standing documentation rule** (playbook §1.4 and Chapter 24): every future change or new service updates the playbook chapter, a dated entry here, and the inventory in the same task. A new service must have a playbook section, not just a changelog line.
+- Recorded the 2026-11-12 20:36 post-reboot Tetragon verification in `homelab-master-build-plan.md` §31/§57: four policies auto-loaded with `NRestarts=0`, the `core_pattern` write was still denied, and the eight container syscalls still returned `EPERM`. Documentation only; no runtime change.
 
 ---
 

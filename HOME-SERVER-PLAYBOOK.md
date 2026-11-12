@@ -87,7 +87,16 @@ They are not a claim that every line was executed historically in that exact for
 
 ### 1.4 Documentation is part of the task
 
-A change is not complete until the playbook, changelog, and inventory reflect the verified result. The rules are restated in [Chapter 24](#24-living-documentation-and-change-control).
+A change is not complete until the playbook, changelog, and inventory reflect the verified result. This is the standing rule for this host, not a one-off cleanup:
+
+1. **Before** the change, write down what will change and the rollback target.
+2. **After** the change, verify it on the host.
+3. **In the same task**, update all three documents:
+   - `CHANGELOG.md` — a dated entry: what changed, why, verification performed, rollback target.
+   - `HOME-SERVER-PLAYBOOK.md` — the chapter that explains the service or procedure.
+   - `INFRASTRUCTURE-INVENTORY.md` — the current-state tables, whenever state changed.
+
+A new service gets a playbook chapter or a clearly marked section in an existing chapter; it never appears only in the changelog. The full process and the review checklist are in [Chapter 24](#24-living-documentation-and-change-control).
 
 ---
 

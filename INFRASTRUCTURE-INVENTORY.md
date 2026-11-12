@@ -3,6 +3,7 @@
 **Verified:** 2026-11-12 20:36–20:49 UTC, read-only over `ssh homelab` (kernel `7.0.0-43-generic`, boot ID `1ca65e93…`).
 **Scope:** the current observed state only. Historical, superseded, assumed, and unknown items are labelled and never presented as current.
 **Companions:** [`HOME-SERVER-PLAYBOOK.md`](HOME-SERVER-PLAYBOOK.md) explains how everything works and how to rebuild it; [`CHANGELOG.md`](CHANGELOG.md) records how it got here.
+**Update rule:** refresh this file whenever a change alters current state, in the same task as the change; see [playbook §1.4](HOME-SERVER-PLAYBOOK.md#14-documentation-is-part-of-the-task) and [Chapter 24](HOME-SERVER-PLAYBOOK.md#24-living-documentation-and-change-control).
 **Reproduce this snapshot:** run the read-only script in [Appendix A of the playbook](HOME-SERVER-PLAYBOOK.md#appendix-a-read-only-verification-script).
 
 > Secrets are never reproduced here. Only the **existence**, **path**, and **file mode** of secret material is recorded. Values, hashes, private keys, and credentials are omitted or written as `<REDACTED>`.
@@ -495,7 +496,7 @@ wireplumber       0.5.13-1ubuntu1.1      # present again; user units active
 
 | Date | Change |
 |---|---|
-| 2026-11-12 | Rewritten from the verified read-only audit. Kernel `7.0.0-43-generic`; rootful Tetragon confirmed active with four policies; host services `ollama`/`code-server`/`legacy-printer-app` documented; SMART attributes recorded; local-DNS and backup gaps stated explicitly. |
+| 2026-11-12 | Rewritten from the verified read-only audit. Kernel `7.0.0-43-generic`; rootful Tetragon confirmed active with four policies; host services `ollama`/`code-server`/`legacy-printer-app` documented; SMART attributes recorded; local-DNS and backup gaps stated explicitly. Standing documentation rule adopted (playbook §1.4, Chapter 24). |
 | 2026-11-11 | Initial inventory (kernel `7.0.0-42-generic`); several items marked "reverify". |
 
 *Superseded statements from the 2026-11-11 revision are retained in [`CHANGELOG.md`](CHANGELOG.md), not silently overwritten here.*

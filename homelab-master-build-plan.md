@@ -3655,6 +3655,11 @@ msg="Added lsm Hook" hook=file_permission
 msg="Added TracingPolicy with success" ... metadata.name=homelab-enforce-host-integrity
 ```
 
+This was re-verified after the 2026-11-12 reboot: the four policies auto-loaded
+with `NRestarts=0`, the `core_pattern` write was denied, and the container
+syscall probe still returned `EPERM` for all eight calls. The state comes from
+the policy directory and the Quadlet, not from a hand-applied runtime change.
+
 ### Boot safety check
 
 The 2026-11 boot failure was a missing initramfs, not an LSM problem. Before any
@@ -5763,6 +5768,11 @@ A side effect of the earlier LSM-off probe was repaired: `kernel.core_pattern`
 had been left at `x`. Tetragon was stopped briefly, the value restored to the
 distribution default `core`, and the LSM hook re-armed. The new policy now makes
 that knob read-only to everyone, root included.
+
+Reboot verification (2026-11-12 20:36): all four policies auto-loaded with
+`NRestarts=0`; a `core_pattern` write still returned `EACCES`; and the container
+syscall probe still returned `EPERM` for all eight calls. The enforcement is
+persistent configuration, not a hand-applied runtime state.
 
 ## 2026-11-11 — Boot recovery, kprobe-only Tetragon, desktop-to-server cleanup
 

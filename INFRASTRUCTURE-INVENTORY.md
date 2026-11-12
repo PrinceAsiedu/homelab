@@ -1,156 +1,501 @@
-# Homelab Architecture and Infrastructure Inventory
+# Homelab Infrastructure Inventory
 
-**Verified:** 2026-11-11 over `ssh homelab`  
-**Authoritative scope:** current observed state only; historical or planned components are labelled.
+**Verified:** 2026-11-12 20:36–20:49 UTC, read-only over `ssh homelab` (kernel `7.0.0-43-generic`, boot ID `1ca65e93…`).
+**Scope:** the current observed state only. Historical, superseded, assumed, and unknown items are labelled and never presented as current.
+**Companions:** [`HOME-SERVER-PLAYBOOK.md`](HOME-SERVER-PLAYBOOK.md) explains how everything works and how to rebuild it; [`CHANGELOG.md`](CHANGELOG.md) records how it got here.
+**Reproduce this snapshot:** run the read-only script in [Appendix A of the playbook](HOME-SERVER-PLAYBOOK.md#appendix-a-read-only-verification-script).
 
-## Host
+> Secrets are never reproduced here. Only the **existence**, **path**, and **file mode** of secret material is recorded. Values, hashes, private keys, and credentials are omitted or written as `<REDACTED>`.
+
+---
+
+## 1. Host
 
 | Item | Value | Status |
 |---|---|---|
 | Hostname | `homelab` | verified |
-| Hardware | Toshiba Satellite P750 | verified |
-| OS | Ubuntu 26.04.1 LTS | verified |
-| Kernel | Linux 7.0.0-42-generic | verified |
-| Architecture | x86_64 | verified |
+| Hardware vendor / model | TOSHIBA / Satellite P750 (laptop) | verified |
+| Hardware SKU | `PSAY3A-02T001` | verified |
+| Firmware | BIOS `2.40`, dated 2011-12-15 (age ≈14y 11m) | verified |
+| CPU | Intel Core i7-2630QM @ 2.00 GHz, 1 socket, 4 cores, 8 threads | verified |
+| Memory | 15 GiB total; 1.6 GiB used, 13 GiB available at audit | verified |
+| Swap | 19 GiB total; 0 B used | verified |
+| Disk | `ST500LM021-1KJ152`, 465.8 GB 2.5″ HDD, `/dev/sda` | verified |
+| Root filesystem | `/dev/sda2`, ext4, 458 G total, 51 G used, 384 G free (12%) | verified |
+| Partitioning | `sda1` 1 M (BIOS boot), `sda2` 465.8 G ext4 `/` (no separate `/boot`) | verified |
+| Optical | `sr0`, 1024 M (unused) | verified |
+| OS | Ubuntu 26.04.1 LTS, x86-64 | verified |
+| Kernel (running) | `7.0.0-43-generic` | verified |
+| Kernels installed | `7.0.0-42-generic`, `7.0.0-43-generic` (each with image + 67 M initramfs) | verified |
+| Boot symlinks | `/boot/vmlinuz → vmlinuz-7.0.0-43-generic`, `/boot/initrd.img → initrd.img-7.0.0-43-generic` | verified |
+| LSM stack | `lockdown,capability,landlock,yama,apparmor,bpf,ima,evm` (`bpf` present) | verified |
 | Primary user | `ipsix`, uid/gid 1000 | verified |
-| LAN | `enp2s0`, `192.168.1.102/24` | verified |
-| Gateway | `192.168.1.1` | verified |
-| Tailscale | `tailscale0`, `100.117.235.97/32` | verified |
-| Storage | `/dev/sda2`, ext4, 458G, 51G used, 384G free | verified |
-| SMART | overall health passed; historical temperature attribute warning | verified |
-| CPU/RAM | i7-2630QM, 4c/8t, 16 GiB | historical build-book record; reverify |
+| Time zone | `Africa/Accra` (GMT, UTC+0) | verified |
+| Uptime at audit | 9 min (host had just rebooted) | verified |
 
-## Runtime
+**CPU/RAM note:** the previous inventory listed these as "historical, reverify". They are now verified from `lscpu`/`free`.
 
-| Component | Current state |
+---
+
+## 2. Networking
+
+| Interface | Address | Role | Status |
+|---|---|---|---|
+| `lo` | `127.0.0.1/8`, `::1/128` | Loopback | up |
+| `enp2s0` | `192.168.1.102/24` (DHCP lease) | Primary LAN | up, **100 Mb/s** |
+| `wlp3s0` | none | Wi-Fi, unused | down / not configured |
+| `tailscale0` | `100.117.235.97/32` | Tailscale overlay | up |
+| `ci` bridge | `10.89.2.1/24` | Podman network | up |
+| `internal` bridge | `10.89.1.1/24` | Podman network | up |
+| `podman` bridge | `10.88.0.1/16` | Podman default | up |
+| `proxy` bridge | `10.89.0.1/24` | Podman network | up |
+
+- Gateway: `192.168.1.1`.
+- DNS: `systemd-resolved` stub on `127.0.0.53:53` and `127.0.0.54:53`; upstreams `1.1.1.3`, `1.0.0.3` (netplan disables DHCP-provided DNS).
+- The `enp2s0` link negotiates **100 Mb/s**, not 1 Gb/s — a cable/port limitation, not a driver fault. The installed cable is a two-pair lead.
+- `enp2s0` MAC: `b8:70:f4:59:95:5a`.
+
+**Tailscale peers (verified):**
+
+| Node | Tailscale IP | OS | State |
+|---|---|---|---|
+| `homelab` | `100.117.235.97` | linux | online |
+| `ipsix` | `100.92.132.33` | android | offline, last seen 47 d ago |
+| `silk-dome` | `100.82.215.53` | linux | offline, last seen 3 h ago |
+
+**Name resolution:** `*.homelab.test` is resolved through `/etc/hosts` (a block added at build Stage 7). **Local DNS is not deployed** — see §10.
+
+---
+
+## 3. Container runtime
+
+| Component | Value |
 |---|---|
-| Podman | 5.7.0 |
+| Podman | `5.7.0+ds2-3build1` |
+| Rootless | yes (`true`) |
+| Storage driver | `overlay` |
+| OCI runtime | `crun 1.21-1ubuntu3` |
 | Rootless user | `ipsix` |
 | User lingering | enabled (`Linger=yes`) |
-| Quadlet source | `/home/ipsix/.config/containers/systemd/` |
-| Persistent data | `/srv/homelab/data/` |
-| Rootful Tetragon source | `/etc/containers/systemd/tetragon.container`; active state unverified |
+| Rootless Quadlet source | `/home/ipsix/.config/containers/systemd/` |
+| Rootful Quadlet source | `/etc/containers/systemd/` |
+| Persistent data root | `/srv/homelab/data/` |
+| Named Podman volumes | **none** — all state is bind-mounted |
+| `podman.socket` (system) | disabled (rootless socket is used) |
 
-## Containers
+Supporting packages: `uidmap 1:4.17.4-2ubuntu3`, `slirp4netns 1.3.3-1`.
 
-| Name | Image | Networks | Exposure/state |
+---
+
+## 4. Containers
+
+Nine rootless containers run under `ipsix`; one rootful container runs as a deliberate security exception. All ten are `Up` with `RestartCount=0`.
+
+| Container | Image (pin) | Networks | Host exposure | State |
+|---|---|---|---|---|
+| `caddy` | `docker.io/library/caddy:2.11.9` | `proxy` | `0.0.0.0:80`, `0.0.0.0:443` | Up, **healthy** |
+| `authelia` | `docker.io/authelia/authelia:4.39.28` | `proxy` | `127.0.0.1:9091` | Up, **healthy** |
+| `forgejo` | `codeberg.org/forgejo/forgejo:17.0.1-rootless` | `proxy`, `internal` | none published (SSH 2222 internal) | Up, **healthy** |
+| `woodpecker-server` | `docker.io/woodpeckerci/woodpecker-server:v3.20.1` | `ci`, `proxy` | none published | Up |
+| `woodpecker-agent` | `docker.io/woodpeckerci/woodpecker-agent:v3.20.1` | `ci` | none published | Up |
+| `zot` | `ghcr.io/project-zot/zot:v2.1.23` | `proxy` | none published | Up |
+| `netdata` | `docker.io/netdata/netdata:v2.12.3` | `proxy` | none published | Up, **healthy** |
+| `openobserve` | `public.ecr.aws/zinclabs/openobserve:v1.1.2` | `proxy` | none published | Up |
+| `alloy` | `docker.io/grafana/alloy:v1.21.3` | `proxy` | none published | Up |
+| `tetragon` | `quay.io/cilium/tetragon:v1.8.0` | `none` | none (unix socket only) | Up (**rootful**) |
+
+Notable container settings (from the Quadlets):
+
+- `forgejo` and `woodpecker-server` use `UserNS=keep-id:uid=1000,gid=1000`; `zot` uses `UserNS=keep-id:uid=65532,gid=65532` with `User=65532:65532`.
+- `netdata` uses `PodmanArgs=--pid=host --cgroupns=host` and read-only `/proc`, `/sys`, `/` mounts.
+- `tetragon` uses `PodmanArgs=--privileged --pid=host --cgroupns=host` and `Network=none`.
+- `openobserve` takes credentials via `EnvironmentFile=/srv/homelab/data/openobserve/openobserve.env` (mode `0600`), not `Environment=`.
+- `alloy` exposes its own admin UI only on `127.0.0.1:12345` inside the container.
+
+**Historical leftovers (not part of the architecture):** four stopped containers using floating Authelia `latest` images — `focused_vaughan`, `recursing_joliot`, `eloquent_lumiere`, `zen_carson`. They exited weeks before the audit and publish nothing.
+
+---
+
+## 5. Podman networks
+
+| Network | Subnet | Members |
+|---|---|---|
+| `proxy` | `10.89.0.0/24` | caddy, authelia, forgejo, woodpecker-server, zot, netdata, openobserve, alloy |
+| `internal` | `10.89.1.0/24` | forgejo |
+| `ci` | `10.89.2.0/24` | woodpecker-server, woodpecker-agent |
+| `podman` | `10.88.0.0/16` | default; unused by these services |
+
+Service-to-service traffic uses container names on these networks; no subnet is hard-coded in configuration.
+
+---
+
+## 6. Reverse proxy routes
+
+TLS is the Caddy **internal CA**. Expected unauthenticated response codes are the contract for the access boundary.
+
+| Vhost | Backend | Auth boundary | Unauth code (verified) |
 |---|---|---|---|
-| `caddy` | `docker.io/library/caddy:2.11.9` | proxy | host 80/443; active healthy |
-| `authelia` | `docker.io/authelia/authelia:4.39.28` | proxy | host loopback 9091; active healthy |
-| `forgejo` | `codeberg.org/forgejo/forgejo:17.0.1-rootless` | proxy, internal | native 3000; active healthy |
-| `woodpecker-server` | `docker.io/woodpeckerci/woodpecker-server:v3.20.1` | ci, proxy | internal 8000/9000; active |
-| `woodpecker-agent` | `docker.io/woodpeckerci/woodpecker-agent:v3.20.1` | ci | Podman socket; active |
-| `zot` | `ghcr.io/project-zot/zot:v2.1.23` | proxy | native 5000; active |
-| `netdata` | `docker.io/netdata/netdata:v2.12.3` | proxy | native 19999; active healthy |
-| `openobserve` | `public.ecr.aws/zinclabs/openobserve:v1.1.2` | proxy | native 5080; active |
-| `alloy` | `docker.io/grafana/alloy:v1.21.3` | proxy | local admin 127.0.0.1:12345; active |
+| `auth.homelab.test` | `authelia:9091` | Authelia portal (bypass) | **200** |
+| `homelab.test` | static Caddy response | Authelia forward-auth | 302 → `auth.homelab.test` |
+| `test.homelab.test` | static Caddy response | Authelia forward-auth | 302 → `auth.homelab.test` |
+| `git.homelab.test` | `forgejo:3000` | Forgejo native login / OIDC | **200** |
+| `ci.homelab.test` | `woodpecker-server:8000` | Authelia, **except** webhook/health paths | 302 → `auth.homelab.test` |
+| `registry.homelab.test` | `zot:5000` | Zot own `401` / htpasswd / OIDC | **200** (`/`), **401** (`/v2/`) |
+| `netdata.homelab.test` | `netdata:19999` | Authelia forward-auth | 302 → `auth.homelab.test` |
+| `observe.homelab.test` | `openobserve:5080` | Authelia forward-auth **plus** OpenObserve login | 302 → `auth.homelab.test` |
 
-Stopped historical containers named `focused_vaughan`, `recursing_joliot`, `eloquent_lumiere`, and `zen_carson` use floating Authelia `latest` images and exited weeks earlier. They are not part of the active architecture.
+`homelab.homelab.test` does **not** resolve (canonical name is `homelab.test`). `registry.homelab.test/v2/` returning `401` unauthenticated is the intended OCI behaviour, not a fault.
 
-## Networks and dependencies
+---
+
+## 7. Host listeners and firewall
+
+**Host listeners (verified with `ss -lntup`):**
+
+| Port | Proto | Bind | Owner | UFW | Notes |
+|---|---|---|---|---|---|
+| 22 | TCP | `0.0.0.0`, `[::]` | `sshd` | LAN | key-only |
+| 80 | TCP | `*` | Caddy (`rootlessport`) | LAN | HTTP |
+| 443 | TCP | `*` | Caddy (`rootlessport`) | LAN | TLS |
+| 53 | UDP/TCP | `127.0.0.53`, `127.0.0.54` | `systemd-resolved` | rule for `192.168.1.102` only | **no listener on LAN IP**; dormant |
+| 8000 | TCP | `0.0.0.0`, `[::]` | `legacy-printer-app` | LAN | unintended |
+| 8445 | TCP | `192.168.1.102` | `code-server` | LAN | **no authentication** |
+| 9091 | TCP | `127.0.0.1` | Authelia (`rootlessport`) | loopback only | behind Caddy |
+| 11434 | TCP | `*` | `ollama` | **no rule** | bound to all interfaces |
+| 41641 | UDP | `0.0.0.0`, `[::]` | `tailscaled` | — | Tailscale |
+| 34880 | TCP | `100.117.235.97%tailscale0` | `tailscaled` | — | Tailscale |
+| 323 | UDP | `127.0.0.1`, `[::1]` | `chronyd` | — | NTP |
+| 68 | UDP | `192.168.1.102%enp2s0` | `systemd-networkd` | — | DHCP client |
+| 2222 | TCP | — | none | rule present | **stale**, no publish |
+| 8443 | TCP | — | none | rule present | **stale**, no listener |
+
+**UFW (`Status: active`, logging on/low):**
 
 ```text
-LAN/Tailscale
-    -> Caddy :80/:443
-        -> Authelia (forward-auth)
-        -> Forgejo
-        -> Woodpecker server
-        -> Zot
-        -> Netdata
-        -> OpenObserve
-
-Woodpecker server <-> Woodpecker agent
-    -> rootless Podman socket
-    -> CI network
-
-Caddy logs + Tetragon logs
-    -> Alloy
-    -> OpenObserve
+Default: deny (incoming), allow (outgoing), deny (routed)
+[ 1] 22/tcp                ALLOW IN  192.168.1.0/24
+[ 2] 80/tcp                ALLOW IN  192.168.1.0/24
+[ 3] 443/tcp               ALLOW IN  192.168.1.0/24
+[ 4] 192.168.1.102 53/udp  ALLOW IN  192.168.1.0/24
+[ 5] 192.168.1.102 53/tcp  ALLOW IN  192.168.1.0/24
+[ 6] 8443/tcp              ALLOW IN  192.168.1.0/24
+[ 7] 8445/tcp              ALLOW IN  192.168.1.0/24
+[ 8] 2222/tcp              ALLOW IN  192.168.1.0/24   # Forgejo SSH for local LAN
+[ 9] 8000/tcp              ALLOW IN  192.168.1.0/24
 ```
 
-## Persistent paths
+Rules 4–6 and 8 have no matching listener on the host; they are documented as stale/dormant rather than assumed useful.
+
+**SSH (`openssh-server 1:10.2p1-2ubuntu3.8`):**
+
+```text
+PermitRootLogin no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PubkeyAuthentication yes
+X11Forwarding yes          # enabled
+AllowTcpForwarding yes     # enabled
+```
+
+Passwordless sudo: `/etc/sudoers` grants `ipsix ALL=(ALL:ALL) NOPASSWD:ALL`.
+
+---
+
+## 8. Systemd units
+
+**Rootless user units (generated from Quadlets; all active):**
+
+```text
+alloy.service            authelia.service         caddy.service
+forgejo.service          netdata.service          openobserve.service
+woodpecker-agent.service woodpecker-server.service zot.service
+```
+
+Also active under the user manager but not service units of interest: `dbus.service`, `pipewire.service`, `pipewire-pulse.service`, `wireplumber.service`. `podman-user-wait-network-online.service` exited successfully; `podman.service` is inactive (rootless).
+
+**Rootful units:**
+
+```text
+tetragon.service                     active (rootful Quadlet)
+/etc/systemd/system/ollama.service          enabled, active (auxiliary)
+/etc/systemd/system/code-server.service     enabled, active (auxiliary)
+/usr/lib/systemd/system/legacy-printer-app.service  enabled, active (vendor)
+```
+
+**Host services:** `podman.socket` disabled, `tailscaled` enabled, `systemd-resolved` enabled, `ufw` enabled, `ssh` enabled.
+
+**Drop-ins:**
+
+```text
+/home/ipsix/.config/systemd/user/forgejo.service.d/10-ca-trust.conf
+```
+
+**Failed units:** **0** (both `systemctl --failed` and `systemctl --user --failed` are empty).
+
+**Guard scripts:**
+
+```text
+/home/ipsix/bin/check-boot.sh    pre-reboot kernel/initramfs integrity
+/home/ipsix/bin/check-pins.sh    image-pinning gate over both Quadlet dirs
+```
+
+**Latest guard results (verified):**
+
+```text
+check-pins.sh rootless : 45 tests, 45 passed, 0 warnings, 0 failures
+check-pins.sh rootful  :  5 tests,  5 passed, 0 warnings, 0 failures
+check-boot.sh          : PASS: 0 warning(s). Safe to reboot.
+dpkg --audit           : clean (rc=0)
+installed packages     : 1309
+```
+
+---
+
+## 9. Runtime security (Tetragon)
+
+`tetragon` runs rootful (`quay.io/cilium/tetragon:v1.8.0`) with `--privileged --pid=host --cgroupns=host`, `Network=none`.
+
+**Loaded TracingPolicies (verified via `tetra tracingpolicy list`):**
+
+| ID | Name | Sensor | Mode | Enforcement |
+|---|---|---|---|---|
+| 2 | `homelab-enforce-container-exec` | `generic_kprobe` | enforce | exec from `/tmp`, `/dev/shm`, `/var/tmp`, `/run/shm` in a container → `EACCES`; `init_module`, `finit_module`, `bpf(2)` → `EPERM` |
+| 3 | `homelab-enforce-container-kernel-apis` | `generic_kprobe` | enforce | container `ptrace`, `kexec_load`, `reboot`, `perf_event_open`, `open_by_handle_at`, `swapon`, `add_key`, `keyctl` → `EPERM` |
+| 4 | `homelab-enforce-host-integrity` | `generic_lsm` | enforce | LSM `file_permission` denies writes to `core_pattern`, `modprobe`, `uevent_helper`, `*release_agent` → `EACCES` |
+| 5 | `homelab-monitor-sensitive-access` | `generic_kprobe` | monitor_only | records opens of control-plane config and high-value secret files |
+
+**Archived (not loaded):** `/srv/homelab/data/tetragon/optional/16-enforce-container-namespace-apis.yaml` — tested and rejected because overriding `mount`/`unshare`/`setns` prevents crun from starting any container.
+
+**Policy and log paths:**
+
+```text
+/srv/homelab/data/tetragon/policies/   root:root   0755   4 active policies
+/srv/homelab/data/tetragon/optional/   root:root   0755   1 archived policy
+/srv/homelab/data/tetragon/logs/       root:root   0755   tetragon.log (Alloy input)
+/srv/homelab/data/tetragon/run/        root:root   0750   gRPC unix socket
+```
+
+The full policy YAML is reproduced in [Appendix D of the playbook](HOME-SERVER-PLAYBOOK.md#appendix-d-tetragon-policies).
+
+---
+
+## 10. DNS
+
+**Local DNS is NOT deployed.**
+
+- No DNS container, no DNS unit, and no listener on `192.168.1.102:53`.
+- `systemd-resolved` answers on `127.0.0.53`/`127.0.0.54` only.
+- Technitium was designed and configured; its data remains at `/srv/homelab/data/technitium/` (`dns.config`, `zones/`, `scopes/`, `cache.bin`, etc.), but nothing runs it.
+- The UFW port-53 rules for `192.168.1.102` are **dormant**.
+- `*.homelab.test` resolution depends on `/etc/hosts` entries on each client:
+
+```text
+192.168.1.102 homelab.test
+192.168.1.102 git.homelab.test
+192.168.1.102 auth.homelab.test
+192.168.1.102 test.homelab.test
+192.168.1.102 ci.homelab.test
+192.168.1.102 registry.homelab.test
+192.168.1.102 netdata.homelab.test
+192.168.1.102 observe.homelab.test
+```
+
+---
+
+## 11. Persistent state and permissions
+
+All state is bind-mounted from `/srv/homelab/data/` (owner `ipsix:ipsix`, mode `0755`). No named volumes exist.
+
+**Secrets and sensitive files (paths and modes only — no values):**
+
+| Path | Owner:group | Mode |
+|---|---|---|
+| `/srv/homelab/data/authelia/secrets/jwt_secret` | ipsix:ipsix | 0600 |
+| `/srv/homelab/data/authelia/secrets/session_secret` | ipsix:ipsix | 0600 |
+| `/srv/homelab/data/authelia/secrets/oidc_hmac_secret` | ipsix:ipsix | 0600 |
+| `/srv/homelab/data/signing/cosign.key` | ipsix:ipsix | 0600 |
+| `/srv/homelab/data/signing/cosign.password` | ipsix:ipsix | 0600 |
+| `/srv/homelab/data/signing/cosign.pub` | ipsix:ipsix | 0644 (public) |
+| `/srv/homelab/data/woodpecker/agent_secret` | ipsix:ipsix | 0600 |
+| `/srv/homelab/data/woodpecker/grpc_secret` | ipsix:ipsix | 0600 |
+| `/srv/homelab/data/woodpecker/forgejo_client_secret` | ipsix:ipsix | 0600 |
+| `/srv/homelab/data/zot/.registry_password` | ipsix:ipsix | 0600 |
+| `/srv/homelab/data/zot/oidc-credentials.json` | ipsix:ipsix | 0600 |
+| `/srv/homelab/data/zot/session-keys.json` | ipsix:ipsix | 0600 |
+| `/srv/homelab/data/zot/htpasswd` | ipsix:ipsix | 0640 |
+| `/srv/homelab/data/zot/config.json` | ipsix:ipsix | 0640 |
+| `/srv/homelab/data/openobserve/openobserve.env` | ipsix:ipsix | 0600 |
+| `/srv/homelab/data/openobserve/.root_password` | ipsix:ipsix | 0600 |
+| `/srv/homelab/data/alloy/config.alloy` | ipsix:ipsix | 0600 (contains an auth header) |
+| `/srv/homelab/data/netdata/lib/netdata.api.key` | 100200:100200 | 0600 |
+| Caddy CA private keys (`caddy/pki/authorities/local/*.key`) | ipsix:ipsix | 0600 |
+| Caddy per-vhost cert keys (`caddy/data/.../certificates/local/*/*.key`) | ipsix:ipsix | 0600 |
+
+**Sensitive directories:**
+
+```text
+/srv/homelab/data/authelia/secrets/      ipsix:ipsix   0700
+/srv/homelab/data/signing/               ipsix:ipsix   0700
+/srv/homelab/data/forgejo/{custom,git,indexers}/   ipsix:ipsix   0700
+/srv/homelab/data/zot/registry/          ipsix:ipsix   0750
+/srv/homelab/data/tetragon/run/          root:root     0750
+```
+
+**Service data trees:**
 
 | Path | Purpose |
 |---|---|
-| `/srv/homelab/data/caddy` | Caddyfile, CA data/config, access logs |
-| `/srv/homelab/data/authelia` | Authelia configuration, SQLite data, secret files |
-| `/srv/homelab/data/forgejo` | Forgejo application/repository data and CA certificate |
-| `/srv/homelab/data/woodpecker/server` | Woodpecker server state/SQLite |
-| `/srv/homelab/data/woodpecker/agent` | agent state |
-| `/srv/homelab/data/woodpecker/*_secret` | agent, gRPC, and Forgejo client secrets |
-| `/srv/homelab/data/zot` | registry data, config, auth, OIDC credentials |
-| `/srv/homelab/data/netdata` | Netdata config/cache/database |
-| `/srv/homelab/data/openobserve` | OpenObserve data and environment file |
-| `/srv/homelab/data/alloy` | Alloy configuration and read-position state |
-| `/srv/homelab/data/tetragon/logs` | Tetragon log input expected by Alloy; producer state unverified |
+| `/srv/homelab/data/caddy/{Caddyfile,data,config,logs}` | Routing/TLS config, CA + certs, runtime config, access logs |
+| `/srv/homelab/data/authelia/{config,data,secrets}` | Config, SQLite session/OIDC DB, secrets |
+| `/srv/homelab/data/forgejo/` | Repositories, users, packages, LFS, CA trust file |
+| `/srv/homelab/data/forgejo_config/` | Forgejo `app.ini` |
+| `/srv/homelab/data/woodpecker/{server,agent}` | Server SQLite/state, agent state |
+| `/srv/homelab/data/zot/` | Registry blobs, config, htpasswd, OIDC/session keys |
+| `/srv/homelab/data/netdata/{config,lib,cache}` | Config; `lib`/`cache` owned `100200:100200` |
+| `/srv/homelab/data/openobserve/` | Parquet/WAL store, env file |
+| `/srv/homelab/data/alloy/{config.alloy,data}` | Shipper config and read-position state |
+| `/srv/homelab/data/policy/{pinning.rego,pins.json}` | Host copy of the CI pinning gate |
+| `/srv/homelab/data/signing/` | cosign key material |
+| `/srv/homelab/data/tetragon/` | Policies, logs, socket, archive |
+| `/srv/homelab/data/technitium/` | Dormant DNS data (no service) |
 
-## Reverse proxy routes
-
-| Host | Backend | Boundary |
-|---|---|---|
-| `auth.homelab.test` | `authelia:9091` | portal bypass |
-| `homelab.test` | Caddy response | Authelia |
-| `test.homelab.test` | Caddy response | Authelia |
-| `git.homelab.test` | `forgejo:3000` | Forgejo native/OIDC |
-| `ci.homelab.test` | `woodpecker-server:8000` | Authelia except webhook/health paths |
-| `registry.homelab.test` | `zot:5000` | Zot 401/OIDC/htpasswd |
-| `netdata.homelab.test` | `netdata:19999` | Authelia |
-| `observe.homelab.test` | `openobserve:5080` | Authelia plus OpenObserve login |
-
-TLS is Caddy internal CA. The CA certificate may be installed on trusted clients; server private keys and secret files must not leave the host.
-
-## Firewall and SSH
-
-UFW is active:
+**Quadlet sources (with historical `.bak` copies):**
 
 ```text
-default deny incoming
-default allow outgoing
-default deny routed
-22/tcp from 192.168.1.0/24
-80/tcp from 192.168.1.0/24
-443/tcp from 192.168.1.0/24
-192.168.1.102:53/tcp and udp from 192.168.1.0/24
-8443/tcp from 192.168.1.0/24
-8445/tcp from 192.168.1.0/24
-2222/tcp from 192.168.1.0/24
-8000/tcp from 192.168.1.0/24
+/home/ipsix/.config/containers/systemd/
+  alloy.container            authelia.container          caddy.container
+  forgejo.container          netdata.container           openobserve.container
+  woodpecker-agent.container woodpecker-server.container zot.container
+  *.container.bak.2026-11-09 / .bak.2026-11-10   (superseded copies, kept)
+/etc/containers/systemd/
+  tetragon.container
 ```
 
-SSH effective policy disables root, password, and keyboard-interactive authentication and permits public-key authentication. X11 and TCP forwarding remain enabled. The purpose of 8443/8445 and the continued need for 2222/8000 require follow-up.
+`Caddyfile` also has `.bak.2026-11-09` and `.bak.2026-11-10` copies under `/srv/homelab/data/caddy/`.
 
-## Systemd units
+---
 
-Generated user units verified:
+## 12. Backups
+
+**No automated backup exists.** Verified:
 
 ```text
-alloy.service
-authelia.service
-caddy.service
-forgejo.service
-netdata.service
-openobserve.service
-woodpecker-agent.service
-woodpecker-server.service
-zot.service
+systemd timers     : none related to backup (stock Ubuntu timers only)
+cron (user/root)   : no backup job
+off-host destination: not configured
 ```
 
-All are generated from rootless Quadlets under the `ipsix` user manager. System-level DNS, Tailscale, UFW, SSH, and any rootful Tetragon units require a separate `systemctl` audit before being listed as active.
+The only backup artifact on the host is a single manual copy:
 
-## External dependencies
+```text
+/srv/homelab/backups/authelia/db.sqlite3.2026-11-09
+```
 
-- Ubuntu repositories and kernel/initramfs packages.
-- Container registries: Docker Hub, Codeberg, Amazon ECR Public, and GHCR.
-- LAN router at `192.168.1.1`.
+It exists because the original Authelia database was encrypted with a lost key and had to be replaced. Treat the environment as **not backed up**. Backup strategy, restore procedure, and disaster scenarios are in [Chapter 19 of the playbook](HOME-SERVER-PLAYBOOK.md#19-backup-restore-and-disaster-recovery).
+
+---
+
+## 13. Disk health (SMART)
+
+`/dev/sda` reports **SMART overall-health PASSED**, but several raw attributes are marginal and one attribute (`Airflow_Temperature_Cel`) is flagged `In_the_past`.
+
+| ID | Attribute | Norm (Worst/Thresh) | Raw | Reading |
+|---|---|---|---|---|
+| 5 | Reallocated_Sector_Ct | 100 / 100 / 036 | 0 | No sectors remapped yet |
+| 9 | Power_On_Hours | 072 / 072 / 000 | 24940 | ≈2.85 years of runtime |
+| 187 | Reported_Uncorrect | 059 / 059 / 000 | 41 | 41 uncorrectable errors seen |
+| 190 | Airflow_Temperature_Cel | 059 / 028 / 045 | 41–42 °C | **Flagged In_the_past** (max 42 vs 45) |
+| 193 | Load_Cycle_Count | **001** / 001 / 000 | **763318** | Extreme head-load cycling |
+| 194 | Temperature_Celsius | 041 / 072 / 000 | 41 °C | Warm, within range |
+| 196 | Reallocated_Event_Count | 075 / 075 / 030 | **22485** | ≈22,485 remap events (counter climbing) |
+| 197 | Current_Pending_Sector | 100 / 100 / 000 | 0 | None pending right now |
+| 199 | UDMA_CRC_Error_Count | 200 / 198 / 000 | **1058** | 1,058 interface CRC errors |
+
+Other values of note: `Start_Stop_Count` 5101, `Power_Cycle_Count` 3934, `G-Sense_Error_Rate` 250, `Command_Timeout` raw `103080787995`, `Raw_Read_Error_Rate` `10734376`, `Seek_Error_Rate` `13394230576`.
+
+**Interpretation:** the drive is on borrowed time. `Load_Cycle_Count` and `Reallocated_Event_Count` are the loudest warnings; `UDMA_CRC_Error_Count` also points at the SATA cable. This is the highest-priority risk and the direct motivation for backups. See [Chapter 20.6 of the playbook](HOME-SERVER-PLAYBOOK.md#206-disk-health--the-most-urgent-risk).
+
+---
+
+## 14. Host services outside Podman
+
+Three services run directly on the host, outside Caddy/Authelia:
+
+| Service | Version | Package source | Bind | Auth | Unit |
+|---|---|---|---|---|---|
+| `ollama` | 0.31.1 | `absent` from dpkg (installed outside apt) | `*:11434` | none | `/etc/systemd/system/ollama.service` (enabled) |
+| `code-server` | 1.145.3 | `absent` from dpkg | `192.168.1.102:8445` | **none** (`--without-connection-token`) | `/etc/systemd/system/code-server.service` (enabled) |
+| `legacy-printer-app` | `1.0~b2-0ubuntu8` | apt (pulled in during CUPS removal) | `0.0.0.0:8000`, `[::]:8000` | its own minimal web auth | vendor unit (enabled) |
+
+`ollama` models present: `glm4:latest` (5.5 GB), `qwen2.5-coder:3b` (1.9 GB).
+
+`code-server` is the single largest exposure: a full IDE as `ipsix` with no authentication, reachable from the LAN. See [Chapter 17 of the playbook](HOME-SERVER-PLAYBOOK.md#17-auxiliary-and-undocumented-host-services).
+
+---
+
+## 15. Package and version baseline
+
+- Total installed packages: **1309**. `dpkg --audit` clean.
+- Key packages:
+
+```text
+podman            5.7.0+ds2-3build1
+crun              1.21-1ubuntu3
+uidmap            1:4.17.4-2ubuntu3
+slirp4netns       1.3.3-1
+ufw               0.36.2-9build1
+openssh-server    1:10.2p1-2ubuntu3.8
+smartmontools     7.5-2
+tailscale         1.104.6
+legacy-printer-app 1.0~b2-0ubuntu8
+pipewire          1.6.2-1ubuntu1.2       # present again; contradicts 2026-11-11 cleanup
+wireplumber       0.5.13-1ubuntu1.1      # present again; user units active
+```
+
+- Confirmed **absent / not installed**: `ollama`, `code-server` (both absent from dpkg), `cups`, `snapd`, `dkms`, `nvidia-driver-open`, `gdm3`.
+- Local image pins across both Quadlet directories pass the pinning gate (45/45 rootless, 5/5 rootful).
+
+---
+
+## 16. External dependencies
+
+- Ubuntu repositories (kernel, initramfs, and package updates).
+- Container registries: Docker Hub, Codeberg, GHCR, Amazon ECR Public, Quay.
+- LAN router/DHCP at `192.168.1.1`.
 - Tailscale control plane.
 - Client trust stores for the Caddy internal CA.
 - Forgejo OAuth/OIDC relationship with Authelia.
-- Woodpecker Forgejo OAuth relationship and rootless Podman socket.
+- Woodpecker ↔ Forgejo OAuth app, and the rootless Podman socket.
+- Zot OIDC discovery against `https://auth.homelab.test`.
 
-## Current gaps
+---
 
-- Backup destination and restore test are not verified.
-- DNS implementation behind the firewall's port 53 rules is unknown.
-- Rootful Tetragon enforcement state is unknown.
-- The consumers of ports 8443, 8445, 2222, and 8000 are not fully reconciled with current container publishing.
-- CPU/RAM and historical disk error details need a fresh recorded probe.
+## 17. Current gaps and unknowns
+
+| # | Item | State | Owner action |
+|---|---|---|---|
+| G1 | Off-host backup + restore test | **None** | Configure a destination and test a restore |
+| G2 | Failing disk (`/dev/sda`) | Marginal SMART | Replace the disk |
+| G3 | `code-server` unauthenticated on the LAN | Live | Disable, bind loopback, add a token, or proxy behind Authelia |
+| G4 | `ollama` bound to `0.0.0.0:11434` | Live, no UFW rule | Bind `127.0.0.1` |
+| G5 | `legacy-printer-app` on `0.0.0.0:8000` | Live, unintended | Disable and mask |
+| G6 | Passwordless sudo for `ipsix` | `NOPASSWD:ALL` | Require a password or scope the rule |
+| G7 | Stale UFW rules (53, 8443, 2222) | No listeners | Confirm intent, then remove |
+| G8 | Local DNS | Designed, **not deployed** | Deploy Technitium or formalise `/etc/hosts` management |
+| G9 | `X11Forwarding`/`AllowTcpForwarding` enabled | Live | Disable if no tunnelling is needed |
+| G10 | 100 Mb/s link | Two-pair cable | Replace with four-pair Cat5e/Cat6 |
+| G11 | PipeWire/WirePlumber present despite cleanup | Live | Decide whether to remove again |
+| G12 | Thermal headroom (idle 75–80 °C, one 91 °C reading) | Historical record | Monitor; clean/repaste if needed |
+
+**Explicitly not installed** (do not describe as active): Prometheus, Grafana, Loki, Tempo, Uptime Kuma, Dependency-Track, GUAC, SigNoz, Coroot, Harbor, Falco, Syncthing.
+
+---
+
+## 18. Change log of this document
+
+| Date | Change |
+|---|---|
+| 2026-11-12 | Rewritten from the verified read-only audit. Kernel `7.0.0-43-generic`; rootful Tetragon confirmed active with four policies; host services `ollama`/`code-server`/`legacy-printer-app` documented; SMART attributes recorded; local-DNS and backup gaps stated explicitly. |
+| 2026-11-11 | Initial inventory (kernel `7.0.0-42-generic`); several items marked "reverify". |
+
+*Superseded statements from the 2026-11-11 revision are retained in [`CHANGELOG.md`](CHANGELOG.md), not silently overwritten here.*

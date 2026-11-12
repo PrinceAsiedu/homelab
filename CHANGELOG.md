@@ -1,46 +1,142 @@
 # Homelab Infrastructure Changelog
 
-Dates below are UTC dates from the supplied session history or the 2026-11-11 live audit. No date is invented where the record did not provide one.
+**Scope:** changes to the `homelab` host (`192.168.1.102`, Tailscale `100.117.235.97`) and the services it runs.
+
+**Date policy:** every dated entry below comes from the live host, the apt/dpkg history, or the recorded session history. Where the record did not supply a date, the item is placed under [Earlier history](#earlier-history) rather than assigned a fabricated one. Superseded items are kept and marked, not deleted.
+
+**Companion documents:** [`HOME-SERVER-PLAYBOOK.md`](HOME-SERVER-PLAYBOOK.md) explains how the system works; [`INFRASTRUCTURE-INVENTORY.md`](INFRASTRUCTURE-INVENTORY.md) is the current-state snapshot.
+
+---
+
+## 2026-11-12
+
+Read-only audit and documentation consolidation. **No change was made to the running host.**
+
+- Audited the live host read-only over `ssh homelab` (20:36–20:49 UTC). Verified host, kernel, packages, Podman containers/networks/volumes, systemd user and system units, UFW, SSH, permissions, storage, SMART, and every service configuration.
+- Confirmed the running kernel is **`7.0.0-43-generic`** (the previous changelog entry recorded `7.0.0-42-generic`; 43 was already installed and booted).
+- Confirmed nine rootless containers (`caddy`, `authelia`, `forgejo`, `woodpecker-server`, `woodpecker-agent`, `zot`, `netdata`, `openobserve`, `alloy`) and one rootful container (`tetragon`), all active with `RestartCount=0`.
+- Confirmed all four Tetragon policies are loaded, including the LSM policy `20-enforce-host-integrity` (`PROCESS_LSM`), and that `check-pins.sh` passes **45/45 rootless + 5/5 rootful**.
+- Confirmed `check-boot.sh` passes with 0 warnings, `dpkg --audit` is clean, and there are **0 failed system or user units** (1,309 packages installed).
+- Confirmed three **live but previously undocumented** host services: `ollama` (0.31.1, `0.0.0.0:11434`), `code-server` (1.145.3, `192.168.1.102:8445`, **no authentication**), and `legacy-printer-app` (1.0, `0.0.0.0:8000`).
+- Confirmed the PipeWire/WirePlumber packages are installed and their user units active, which contradicts the 2026-11-11 cleanup narrative; documented as a live discrepancy.
+- Confirmed local DNS is **not deployed**: Technitium data remains, but there is no container, unit, or listener on `192.168.1.102:53`; the UFW port-53 rules are dormant.
+- Recorded the SMART findings for `/dev/sda` (health PASSED but marginal: `Load_Cycle_Count` 763,318, `Reallocated_Event_Count` 22,485, `UDMA_CRC_Error_Count` 1,058, `Reported_Uncorrect` 41, ~24,940 power-on hours).
+- Confirmed **no automated backup exists**: no backup timer, no cron job, and only one one-off artifact at `/srv/homelab/backups/authelia/db.sqlite3.2026-11-09`.
+- Rewrote `HOME-SERVER-PLAYBOOK.md` (25 chapters + appendices) and refreshed this changelog and `INFRASTRUCTURE-INVENTORY.md` to the verified state.
+
+---
 
 ## 2026-11-11
 
-- Audited the live host over `ssh homelab` without changing the server.
-- Confirmed `homelab` is a Toshiba Satellite P750 running Ubuntu 26.04.1 with kernel `7.0.0-42-generic`.
-- Confirmed rootless Podman 5.7.0, four Podman networks, nine active application containers, and generated user Quadlet units.
-- Confirmed UFW is active with default incoming deny and LAN-scoped rules.
-- Recorded the kernel recovery history: the user restored a missing initramfs and kernel modules from Live USB and regenerated GRUB.
-- Recorded the discrepancy between the older Authelia comment and the live configuration: Forgejo and Zot OIDC clients are present.
-- Added the implementation playbook and current infrastructure inventory.
+### Kernel-level runtime enforcement enabled (BPF LSM + kprobe APIs)
+
+- Moved `20-enforce-host-integrity.yaml` from `optional/` back to `policies/`. Because `bpf` is already in the kernel's default LSM list (`/sys/kernel/security/lsm`), this required **no `lsm=` parameter and no reboot**.
+- Added `15-enforce-container-kernel-apis.yaml`: container-scoped `EPERM` for `ptrace`, `kexec_load`, `reboot`, `perf_event_open`, `open_by_handle_at`, `swapon`, `add_key`, `keyctl`.
+- Extended the Tetragon export allowlist to `PROCESS_KPROBE` **and** `PROCESS_LSM`.
+- Verified: `core_pattern` and `modprobe` writes return `EACCES`; all eight container syscalls return `EPERM`; the host is unaffected; four policies load (10, 15, 20, 30).
+- Repaired a side effect of the earlier LSM-off probe: `kernel.core_pattern` had been left at `x`. Tetragon was briefly stopped, the value restored to the distribution default `core`, and the hook re-armed.
+- Tested and archived the namespace policy (`mount`, `unshare`, `setns`): each broke every container start because crun makes those calls after entering the container PID namespace, so `Pid NotIn host_ns` cannot separate the runtime from the workload.
+
+### Boot recovery and NVIDIA removal
+
+- Recovered from the boot failure: `initrd.img-7.0.0-43-generic` did not exist. Root cause was `nvidia-dkms-open 615.71.09` failing to build against kernel 7.0.0 (`struct cxl_dev_state: incomplete type`), which aborted the `linux-image` postinst before `update-initramfs` ran.
+- From a live USB: generated initramfs for kernels 42 and 43, verified `ahci`/`libahci` and `fsck.ext4` are present, and ran `update-grub`.
+- Added `~/bin/check-boot.sh`, a pre-reboot guard that fails if any installed kernel lacks an initramfs, if `ahci` is missing, if `dpkg --audit` is non-empty, or if the boot symlinks are broken.
+- Purged NVIDIA and DKMS packages (`nvidia-*`, `libnvidia-*`, `dkms`, `pahole`, `pkg-config`/`pkgconf`, `linux-modules-7.0.0-38-generic`). The GPU (GeForce GT 540M, Fermi) was unused on this headless host. This removed the only DKMS module, so kernel updates can no longer be blocked by a module build.
+
+### Desktop-to-server cleanup
+
+- Removed the GNOME desktop stack: `gdm3`, `gnome-shell`, `ubuntu-session`, GNOME extensions, `mutter`, `nautilus`, LibreOffice, Evolution Data Server, `apport`/`whoopsie`, `cups`/`cups-browsed`, `avahi`, `ModemManager`, `packagekit`, `udisks2`, `open-vm-tools`, `open-iscsi`, `multipath-tools`, `mdadm`, `lxd-installer`.
+- Removed SSSD after regenerating PAM with `pam-auth-update` and deleting the `sss` entries from `/etc/nsswitch.conf`; verified a fresh SSH login and passwordless sudo afterwards.
+- Removed snapd and the LXD snap (including a LinuxMint VM, ~13 GB); no snaps remain.
+- Removed all i386 packages and dropped the foreign architecture.
+- Purged 38 config-only (`rc`) package remnants.
+- Purged old kernels 14, 22, 27, 34, 38; kernels 42 and 43 remain.
+- Cleared `/var/crash`.
+- Overrode `systemd-networkd-wait-online` to drop netplan's `--dns` wait, which had timed out on every boot since 2026-07-27.
+- Result: `dpkg --audit` empty, 0 failed units, `check-boot.sh` PASS with 0 warnings, `check-pins.sh` 50/50, disk use reduced from 68 GB to 51 GB.
+- **Discrepancy recorded:** the PipeWire/WirePlumber packages are present again (`pipewire 1.6.2-1ubuntu1.2`, `wireplumber 0.5.13-1ubuntu1.1`) with active user units. This is not required for any server function and is documented rather than removed.
+
+---
 
 ## 2026-11-10
 
-- Woodpecker CI server and agent were provisioned at pinned version `v3.20.1`.
-- Zot registry was provisioned at pinned version `v2.1.23`.
-- Ethernet connectivity was restored; Zot was reported working.
-- Observability was selected and provisioned as Netdata, OpenObserve, and Grafana Alloy.
-- OpenObserve access was subsequently placed behind Caddy/Authelia forward-auth while retaining OpenObserve's application login.
-- Firefox client trust for the Caddy internal CA was configured by the user on the laptop named `ip6`.
-- Falco was evaluated; Tetragon was selected for stronger runtime enforcement evaluation.
-- A kernel panic/boot failure was investigated with a Live USB.
+### Runtime security: Tetragon replaces Falco
+
+- Replaced Falco (`0.45.2`) with **Tetragon `v1.8.0`**. Falco was measured and removed: its evaluation is out-of-band in a userspace daemon, and its custom tmpfs rule never fired because upper-layer `execve` events carry no `container.id`.
+- Deployed Tetragon as the single deliberately rootful workload (`/etc/containers/systemd/tetragon.container`): `--privileged --pid=host --cgroupns=host`, `Network=none`.
+- Enforcement policies: container exec from `/tmp`, `/dev/shm`, `/var/tmp`, `/run/shm` → `EACCES`; `init_module`, `finit_module`, `bpf(2)` → `EPERM`; LSM `file_permission` on `core_pattern`, `modprobe`, `uevent_helper`, `*release_agent` → `EACCES`; monitor policy on `security_file_open` for control-plane config and secrets.
+- Verified before reboot: container exec `/tmp` rc=126, container exec `/dev/shm` rc=126, container exec `/root` succeeds (negative control), host exec `/tmp` succeeds, `bpftool`/`insmod` in a privileged container return `EPERM`.
+- Removed the Falco unit, `/srv/homelab/data/falco`, and the Falco image.
+- Extended `~/bin/check-pins.sh` to check both the rootless and rootful Quadlet directories (45 + 5 = 50 tests), negative-tested with `redis:latest`.
+- Added a second Alloy pipeline so the `tetragon` stream is populated alongside `caddy_access`.
+- **Superseded 2026-11-11:** the `lsm=` GRUB parameter used here was removed the next day; the LSM policy was then re-enabled without it.
+
+### Observability rebuilt on Netdata + OpenObserve + Alloy
+
+- Replaced the planned Prometheus + Grafana + Loki + Tempo + Uptime Kuma stack with three containers: **Netdata `v2.12.3`** (host metrics, own dbengine), **OpenObserve `v1.1.2`** (logs/metrics/traces, Parquet on local disk), and **Grafana Alloy `v1.21.3`** (log shipper).
+- Rejected SigNoz (5–6 containers, 4 GB minimum, ClickHouse random IO on a spinning HDD), Coroot (`unprivileged_bpf_disabled=2` and non-writable tracefs would require a privileged agent), and Tempo (nothing emits OTLP traces).
+- Placed `observe.homelab.test` behind Caddy/Authelia forward-auth while retaining OpenObserve's own login (its OSS build has no SSO).
+- Fixed the OpenObserve root-password complexity requirement, moved credentials to a `0600` `EnvironmentFile`, and corrected the access-log configuration (Caddy needs a per-site `log <name>`, not a global `log`).
+- Verified: `netdata.homelab.test` and `observe.homelab.test` return `302` to Authelia; Netdata reports 702 charts with sensors and disk_space; a request flows into the `caddy_access` stream.
+
+### Stage 20 policy gates (CI and host)
+
+- Added the Rego policy gate to the pipeline: `policy/{pinning,referrers,sbom,vuln}.rego`, `policy/pins.json`, and `policy/check.sh`.
+- Changed the SBOM from a pushed tag (`sbom-<sha>`) to an OCI 1.1 **referrer** via `oras attach`, so one `oras discover` answers both "is it signed?" and "has an SBOM?".
+- Added host enforcement: `~/bin/check-pins.sh` (30/30 at the time, on the then-live six Quadlets).
+- Decision recorded: one ruleset, three parsers (dockerfile / yaml / ini); duplicate referrers warn; CRITICAL-with-fix denies, HIGH-with-fix warns, unfixed CRITICAL reports only.
+- Negative-tested every rule (floating tag, bare major, no tag, unapproved base → deny; no signature, no SBOM, empty SBOM → deny; duplicate signature/SBOM → warn; CRITICAL with a fix → deny).
+
+### Supply-chain pipeline live
+
+- Activated `BM6/supply-chain-demo` in Woodpecker. Pipeline 6 (push `1e4a86f`) green: 10/10 steps.
+- Artifacts in Zot: image `registry.homelab.test/ipsix/supply-chain-demo:<sha>`, an SPDX SBOM (2.35 MB), and a sigstore bundle signature.
+- Fixed during bring-up: clone plugin `v1.6.1 → 2.11.0`; moved `syft`/`cosign` to `entrypoint:` (distroless images have no `/bin/sh`); called `/osv-scanner` by absolute path; authenticated cosign via `DOCKER_CONFIG=.docker`; wrote `.docker/config.json` after the build so credentials stay out of the context; pulled `perl-base` forward in the Dockerfile to clear three CRITICAL CVEs; replaced the Flask dev server with gunicorn to clear a blocking Semgrep finding.
+
+### Zot registry and link incident
+
+- Deployed **Zot `v2.1.23`** with htpasswd plus Authelia OIDC, no anonymous access; `registry.homelab.test/v2/` returns `401` unauthenticated. Zot is deliberately **not** behind forward-auth, because OCI clients require a `401` challenge.
+- Ethernet link flapped at 01:03–01:11 UTC; cause was a **loose cable**, not software. All six Quadlets were active after the carrier returned, with `RestartCount=0`; the Woodpecker agent re-registered as agent ID 4; Zot data was intact.
+- Open item recorded: the link still negotiates 100 Mb/s because the installed cable is a two-pair lead.
+
+---
 
 ## 2026-11-09
 
-- Reviewed the homelab build book and changed the image policy to require pinned stable tags.
-- Deployed Caddy as a rootless Quadlet with internal TLS and persistent data/logs.
-- Removed Syncthing as requested; no Syncthing service remains in the audited current state.
-- Deployed Authelia as a rootless Quadlet and placed it before applicable services.
-- Removed the previous Forgejo version and data without backup at the user's direction.
-- Deployed Forgejo `17.0.1-rootless`.
-- Added Authelia OIDC integration for Forgejo; Zot OIDC was later present in the live configuration.
+- Reviewed the build book and changed the image policy to require **pinned stable tags** (verified against upstream registries with `podman manifest inspect`).
+- Deployed **Caddy** as a rootless Quadlet with internal TLS and persistent data/logs.
+- Deployed **Authelia** as a rootless Quadlet and placed it in front of applicable services. During bring-up the original Authelia database was encrypted with a lost key and was replaced with a fresh SQLite database; the old file was preserved at `/srv/homelab/backups/authelia/db.sqlite3.2026-11-09`.
+- Removed Syncthing as requested; no Syncthing service remains.
+- Removed the previous Forgejo version and data **without backup**, at the user's direction.
+- Deployed **Forgejo `17.0.1-rootless`**.
+- Added Authelia OIDC integration for Forgejo; Zot OIDC was added on 2026-11-10.
+
+---
 
 ## Earlier history
 
-The supplied session export begins with the build-book review and does not provide a complete earlier installation chronology. Hardware, OS, host address, rootless Podman/Quadlet architecture, and intended service topology are recorded in [homelab-master-build-plan.md](/home/ipsix/Desktop/homelab/homelab-master-build-plan.md), but their original installation dates and exact commands are unknown.
+The session export begins with the build-book review on 2026-11-09 and does not provide a complete earlier chronology. The following are known to exist but their original installation dates and exact commands are **not** recorded here:
+
+- The hardware (Toshiba Satellite P750, i7-2630QM, 15 GiB RAM, 465.8 GB HDD) and Ubuntu 26.04.1 LTS installation.
+- Rootless Podman and the rootless-Quadlet architecture.
+- The intended service topology and the image-pinning baseline.
+- The `ollama` and `code-server` host services (installed outside `apt`; both `absent` from the package database).
+- The `legacy-printer-app` service, which appeared as a dependency during the CUPS removal on 2026-11-11.
+
+Do not assign a date to these without new evidence.
+
+---
 
 ## Superseded or removed
 
-- Syncthing: removed; no current container/Quadlet found.
-- Floating Authelia `latest` containers: four stopped containers remain as historical leftovers, but the active service is pinned `4.39.28`.
-- Earlier Forgejo version and data: removed without backup before the current `17.0.1-rootless` deployment.
-- Falco: evaluated but not present in the current container inventory.
-- Prometheus/Grafana/Loki/Tempo/Uptime Kuma and other planned tools: not verified as installed; do not describe them as active.
+- **Syncthing** — removed 2026-11-09; no container or Quadlet remains.
+- **Forgejo (previous version and data)** — removed 2026-11-09 without backup; superseded by `17.0.1-rootless`.
+- **Falco `0.45.2`** — deployed and removed 2026-11-10; replaced by Tetragon.
+- **Floating Authelia `latest` containers** — four stopped containers (`focused_vaughan`, `recursing_joliot`, `eloquent_lumiere`, `zen_carson`) remain as historical leftovers; the active service is pinned `4.39.28`.
+- **`lsm=` GRUB parameter** — added 2026-11-10, removed 2026-11-11; runtime security no longer depends on a boot parameter.
+- **NVIDIA / DKMS** — purged 2026-11-11; the GPU is unused.
+- **Desktop stack, snapd/LXD, i386 packages, old kernels** — purged 2026-11-11 (see the 2026-11-11 entry).
+- **`16-enforce-container-namespace-apis.yaml`** — tested and archived 2026-11-11; not loaded.
+- **Prometheus, Grafana, Loki, Tempo, Uptime Kuma, Dependency-Track, GUAC, SigNoz, Coroot** — evaluated and **not installed**; do not describe them as active.
+- **Local DNS (Technitium)** — designed and configured but **not running**; Technitium data remains at `/srv/homelab/data/technitium`, and the UFW port-53 rules are dormant.

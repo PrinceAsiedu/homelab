@@ -145,6 +145,12 @@ LAN 192.168.1.0/24                     Tailscale tailnet
         +-- netdata.homelab.test  -> Netdata :19999 (forward-auth)
         +-- observe.homelab.test  -> OpenObserve :5080
                                       (forward-auth + native login)
+        +-- db.homelab.test       -> pgAdmin :80 (forward-auth, pgAdmin login behind it)
+        +-- dns.homelab.test      -> Technitium :5380 (forward-auth, Technitium login behind it)
+
+   DNS :53 on 192.168.1.102 is served by the Technitium container
+         (UDP+TCP). Host name resolution uses split DNS: Technitium for
+         *.homelab.test, 1.1.1.3/1.0.0.3 for everything else.
                                                |
    Woodpecker agent  <--- gRPC 9000 ---> Woodpecker server
         |
@@ -157,7 +163,7 @@ LAN 192.168.1.0/24                     Tailscale tailnet
 
 ### 2.3 Container inventory
 
-Nine rootless containers run under `ipsix`; one rootful container runs as a deliberate security exception.
+Twelve rootless containers run under `ipsix`; one rootful container runs as a deliberate security exception.
 
 | Container | Image pin | Networks | Host exposure | Current state |
 |---|---|---|---|---|
@@ -170,6 +176,9 @@ Nine rootless containers run under `ipsix`; one rootful container runs as a deli
 | `netdata` | `docker.io/netdata/netdata:v2.12.3` | `proxy` | none published | Up, healthy |
 | `openobserve` | `public.ecr.aws/zinclabs/openobserve:v1.1.2` | `proxy` | none published | Up |
 | `alloy` | `docker.io/grafana/alloy:v1.21.3` | `proxy` | none published | Up |
+| `pgadmin` | `docker.io/dpage/pgadmin4:9.19.0` | `proxy`, `data` | none published (behind Caddy) | Up |
+| `postgres` | `docker.io/library/postgres:18.7-trixie` | `data` | none published | Up, healthy |
+| `technitium` | `docker.io/technitium/dns-server:15.6.2` | `proxy` | `192.168.1.102:53` (tcp+udp), `127.0.0.1:5380` | Up, healthy |
 | `tetragon` | `quay.io/cilium/tetragon:v1.8.0` | `none` | none; unix socket only | Up (rootful) |
 
 No named Podman volumes exist. All persistent state is bind-mounted from `/srv/homelab/data`.
@@ -341,6 +350,18 @@ Read-only audit performed over SSH. Confirmed:
 | Authelia OIDC | In-file comment says "not configured yet" | OIDC clients `forgejo` and `zot` are live |
 | Forgejo | Older version/data removed without backup | `17.0.1-rootless` with native login + OIDC |
 | Falco | Deployed and validated | Removed; Tetragon replaced it |
+
+---
+
+---
+### 3.7 2026-11-12 — PostgreSQL and local DNS
+
+- Deployed **PostgreSQL 18.7** (`docker.io/library/postgres:18.7-trixie`) as a rootless Quadlet (`postgres.container`) on a new `data` network (`10.89.3.0/24`), with a `homelab` database and `homelab` user. State lives in `/srv/homelab/data/postgres/data`; the password is in a `0600` env file. No host port is published.
+- Deployed **pgAdmin 4 9.19.0** (`docker.io/dpage/pgadmin4:9.19.0`) as `pgadmin.container` on `proxy` + `data`, pre-registered with the PostgreSQL server. Exposed through Caddy at `db.homelab.test` behind Authelia forward-auth.
+- Deployed **Technitium DNS Server 15.6.2** (`technitium.container`) on `proxy`, publishing `53:53` on `192.168.1.102` and `5380` on loopback. Replaced the dormant 2026-09-28 data with a fresh tree (old data backed up). Created an authoritative `homelab.test` zone with A records for every vhost. Forwarders `1.1.1.3`/`1.0.0.3`; local DNSSEC validation disabled (upstream validates).
+- Enabled split DNS on the host: `systemd-resolved` routes `*.homelab.test` to Technitium and everything else to `1.1.1.3`/`1.0.0.3`. Removed the `/etc/hosts` block for `*.homelab.test` and corrected `127.0.1.1` to `homelab`.
+- Added Caddy vhosts `db.homelab.test` and `dns.homelab.test`, both behind Authelia forward-auth.
+- Verified: `check-pins.sh` 60/60 rootless + 5/5 rootful; `check-boot.sh` PASS; `dpkg --audit` clean; 0 failed units; 13 containers up; DNS resolution for all `*.homelab.test` names and external names works.
 
 ---
 
@@ -835,6 +856,7 @@ Notes:
 | `proxy` | `10.89.0.0/24` | `10.89.0.1` | Caddy, Authelia, Forgejo, Woodpecker server, Zot, Netdata, OpenObserve, Alloy | HTTP ingress path |
 | `ci` | `10.89.2.0/24` | `10.89.2.1` | Woodpecker server, Woodpecker agent, CI step containers | Build traffic |
 | `internal` | `10.89.1.0/24` | `10.89.1.1` | Forgejo | Reserved for backend-only traffic |
+| `data` | `10.89.3.0/24` | `10.89.3.1` | PostgreSQL, pgAdmin | Database traffic, off the `proxy` network |
 | `podman` | `10.88.0.0/16` | `10.88.0.1` | default bridge; no service depends on it | Podman default |
 
 Creation commands (historical; the networks already exist and must not be recreated):
@@ -843,6 +865,7 @@ Creation commands (historical; the networks already exist and must not be recrea
 podman network create proxy
 podman network create internal
 podman network create ci
+podman network create --subnet 10.89.3.0/24 data
 ```
 
 Verification:
@@ -1042,57 +1065,47 @@ There is **no local authoritative DNS server running**. `systemd-resolved` liste
 127.0.0.54:53  systemd-resolved (DNS stub for other local consumers)
 ```
 
-Port 53 is not listening on `192.168.1.102`. The UFW rules for port 53 are dormant.
+Port 53 now listens on `192.168.1.102` (Technitium, UDP and TCP). The loopback listeners above are unchanged. The UFW rules for port 53 are live.
 
 ### 8.4 Name resolution for `*.homelab.test`
 
-Names are supplied by `/etc/hosts` on the server and by equivalent entries on client machines:
-
-```text
-192.168.1.102 homelab.test
-192.168.1.102 git.homelab.test
-192.168.1.102 auth.homelab.test
-192.168.1.102 test.homelab.test
-192.168.1.102 ci.homelab.test
-192.168.1.102 registry.homelab.test
-192.168.1.102 netdata.homelab.test
-192.168.1.102 observe.homelab.test
-```
+As of 2026-11-12, `*.homelab.test` is served by the local Technitium instance (see §8.5). The `/etc/hosts` block that previously carried these names has been removed; resolution now comes from DNS.
 
 Consequences and caveats:
 
-- Any client that does not have these entries cannot resolve the vhosts. There is no split DNS.
-- `/etc/hosts` maps `127.0.1.1` to `ip6`, while the hostname is `homelab`. This is a historical leftover. It does not affect the vhosts, but it is confusing and should be corrected to `127.0.1.1 homelab`.
-- `homelab.homelab.test` is **not** defined. A request to it fails name resolution; the canonical name is `homelab.test`.
-- Every new vhost requires editing every client's hosts file until local DNS is deployed.
+- Clients must use `192.168.1.102` as their DNS server (or a split-DNS rule for `homelab.test`) to resolve the vhosts. `/etc/hosts` is no longer the source of truth.
+- The server itself uses split DNS: `systemd-resolved` routes `*.homelab.test` to Technitium and everything else to `1.1.1.3`/`1.0.0.3`.
+- `homelab.homelab.test` is **not** defined. The canonical name is `homelab.test`.
+- `/etc/hosts` now maps `127.0.1.1` to `homelab` (corrected from the historical `ip6`).
 
-Correct the hostname line on the server (recommended, not yet applied):
+Verification:
 
 ```bash
-sudo sed -i 's/^127\.0\.1\.1[[:space:]].*/127.0.1.1 homelab/' /etc/hosts
+resolvectl query git.homelab.test
+dig +short @192.168.1.102 db.homelab.test A
 ```
 
 ### 8.5 Local DNS: current status and history
 
-**Current status: not deployed.** There is no Technitium or AdGuard Home container, unit, or listener.
+**Current status: deployed (2026-11-12).** Technitium DNS Server `15.6.2` runs as a rootless Quadlet (`technitium.container`) on the `proxy` network, publishing `53:53` (UDP and TCP) on `192.168.1.102` only and `5380` on loopback. Its admin console is exposed through Caddy at `dns.homelab.test` behind Authelia forward-auth.
 
-Historical evidence:
+Deployment details:
 
-- `/srv/homelab/data/technitium/` still contains a full data directory (`dns.config`, `auth.config`, `zones/`, `cache.bin`, `blocklists/`, `scopes/`, `stats/`).
-- The zone file `homelab.test.zone` is dated 2026-09-28 02:08, proving a Technitium instance was configured before this session export.
-- No Quadlet, container, or systemd unit for Technitium exists now.
-- Port 53 UFW rules remain from that period.
+- Image: `docker.io/technitium/dns-server:15.6.2`, pinned.
+- Data directory: `/srv/homelab/data/technitium/dns` (bind-mounted to `/etc/dns` in the container); secrets at `/srv/homelab/data/technitium/secrets/` (mode `0700`/`0600`).
+- Admin account: `admin`, password in `/srv/homelab/data/technitium/secrets/admin_password` (mode `0600`). The value is set through `DNS_SERVER_ADMIN_PASSWORD_FILE` on first start only.
+- Authoritative zone: `homelab.test` (Primary), with A records for `homelab.test`, `auth`, `git`, `test`, `ci`, `registry`, `netdata`, `observe`, `db`, and `dns`, all pointing at `192.168.1.102`.
+- Forwarders: `1.1.1.3`, `1.0.0.3` over UDP, with concurrent forwarding enabled. Local DNSSEC validation is **disabled** because the container cannot complete the recursive chain validation over the available path; the forwarders validate upstream.
+- Query logging is enabled; logs live under `/srv/homelab/data/technitium/dns/logs/` with 365-day retention.
+- Reverse proxy: `dns.homelab.test` -> `technitium:5380`, with `X-Real-IP` forwarded.
 
-This is a **superseded/historical** state, not an active service. Do not assume DNS is available to LAN clients.
+Host name resolution:
 
-If local DNS is restored, the minimum design is:
+- `/etc/systemd/resolved.conf.d/10-homelab-dns.conf` routes `*.homelab.test` to `192.168.1.102` (Technitium) and keeps `1.1.1.3`/`1.0.0.3` on `enp2s0` for everything else.
+- The `/etc/hosts` block for `*.homelab.test` was removed; `127.0.1.1` now maps to `homelab`.
+- Clients resolve the vhosts only when they use `192.168.1.102` as DNS, or a split-DNS rule for `homelab.test`. Router DHCP and Tailscale split DNS are manual follow-ups.
 
-1. Run Technitium as a rootless Quadlet on the `proxy` network, publishing `53:53/tcp` and `53:53/udp` **only on `192.168.1.102`**, not on all interfaces.
-2. Create an authoritative zone for `homelab.test` with A records for every vhost, all pointing to `192.168.1.102`.
-3. Point LAN DHCP DNS at `192.168.1.102`, or configure split DNS in Tailscale.
-4. Verify resolution from a client, then remove the `/etc/hosts` entries.
-5. Keep `1.1.1.3`/`1.0.0.3` as forwarders for non-local names.
-6. Document the zone backup and admin password handling.
+Historical note: the data directory at `/srv/homelab/data/technitium/` previously held a Technitium configuration from 2026-09-28. It was backed up to `/srv/homelab/backups/technitium/technitium-data-2026-11-12.tar.gz` and replaced with a fresh data tree during this deployment.
 
 Do **not** run two authoritative DNS servers for the same zone.
 
@@ -1172,13 +1185,15 @@ Caddy is rootless, version `2.11.9`, and mounts its configuration read-only from
 | `registry.homelab.test` | `zot:5000` | Zot own `401` + OIDC/htpasswd | `200` |
 | `netdata.homelab.test` | `netdata:19999` | Authelia forward-auth | `302` to portal |
 | `observe.homelab.test` | `openobserve:5080` | Authelia + OpenObserve login | `302` to portal |
+| `db.homelab.test` | `pgadmin:80` | Authelia forward-auth, then pgAdmin login | `302` to portal |
+| `dns.homelab.test` | `technitium:5380` | Authelia forward-auth, then Technitium login | `302` to portal |
 
 `registry.homelab.test/v2/` returns `401` without credentials, which is the correct OCI challenge, not an error.
 
 Verification:
 
 ```bash
-for h in auth homelab test git ci registry netdata observe; do
+for h in auth homelab test git ci registry netdata observe db dns; do
   printf '%-24s ' "$h.homelab.test"
   curl -sk -o /dev/null -w '%{http_code} %{redirect_url}\n' "https://$h.homelab.test/"
 done
@@ -4454,13 +4469,14 @@ backup destination  : no off-host target configured
 /root, /srv/homelab/backups: one one-off directory only
 ```
 
-The only backup artifact on the host is a single manual copy made during Authelia bring-up:
+The only backup artifacts on the host are two manual copies:
 
 ```text
 /srv/homelab/backups/authelia/db.sqlite3.2026-11-09
+/srv/homelab/backups/technitium/technitium-data-2026-11-12.tar.gz
 ```
 
-That copy exists because the original Authelia database was encrypted with a lost key and had to be replaced; it is a recovery artifact, not a scheduled backup. Treat the current state as **no backups**.
+The Authelia copy exists because the original Authelia database was encrypted with a lost key and had to be replaced; it is a recovery artifact, not a scheduled backup. The Technitium copy was taken before replacing the dormant 2026-09-28 data tree. Treat the current state as **no automated backups**.
 
 ### 19.2 What is stateful and must be preserved
 
@@ -4486,7 +4502,9 @@ Everything under `/srv/homelab/data/` is state. The Quadlet files describe *how*
 | `/srv/homelab/data/signing` | `cosign.key`, `cosign.password`, `cosign.pub` | **Irreplaceable for old signatures** |
 | `/srv/homelab/data/policy` | `pinning.rego`, `pins.json` (host copy of the CI gate) | Recoverable from the repository |
 | `/srv/homelab/data/tetragon/policies` | TracingPolicies | Recoverable from [Appendix D](#appendix-d-tetragon-policies) |
-| `/srv/homelab/data/technitium` | DNS zone/config data | **Dormant** — no service is running; retain only for history |
+| `/srv/homelab/data/technitium/dns` | Technitium zones, settings, cache | DNS service down; restore from backup or recreate |
+| `/srv/homelab/data/postgres/data` | PostgreSQL cluster (`homelab` database) | All database contents lost |
+| `/srv/homelab/data/pgadmin/data` | pgAdmin state and saved servers | Reconfigure; low value |
 
 ### 19.3 What is reproducible
 
@@ -4779,6 +4797,8 @@ Caddy             *:80, *:443       restricted by UFW
 ollama            *:11434           bound to all interfaces; no UFW rule
 legacy-printer-app 0.0.0.0:8000     allowed from LAN
 code-server       192.168.1.102:8445 allowed from LAN; no auth
+Technitium        192.168.1.102:53  DNS service; admin UI on loopback + Caddy
+PostgreSQL        (none)            only on the `data` network; no host port
 ```
 
 Binding host-only services to `127.0.0.1` is the recommended defence in depth.
@@ -4803,7 +4823,8 @@ The gate is a *demonstration* for the demo application; the homelab's own servic
 | R6 | Zot not behind forward-auth | Low (by design) | `/v2/` returns 401 | Keep; do not add forward-auth |
 | R7 | Stale UFW rules (53, 8443, 2222) | Low | No listeners | Confirm intent, then remove |
 | R8 | X11/TCP forwarding enabled in sshd | Low | Enabled | Disable if not tunnelling |
-| R9 | No local DNS; `/etc/hosts` everywhere | Low | Not deployed | Deploy Technitium or document hosts files |
+| R9 | Local DNS now deployed | Low | Technitium live on `192.168.1.102:53` | Keep forwarders healthy; document client DNS settings |
+| R13 | DNSSEC validation disabled in Technitium | Low | Forwarders validate upstream | Re-enable if UDP 53 egress to authorities is fixed |
 | R10 | Secrets present in shell/session history | Medium | History exists | Treat as sensitive; rotate if leaked |
 | R11 | Single disk, single point of failure | **Critical** | One `/dev/sda2` | Off-host backup + replacement disk |
 | R12 | No restore test ever performed | **High** | Never done | Perform and record a restore test |

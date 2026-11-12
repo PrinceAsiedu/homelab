@@ -25,6 +25,12 @@ Read-only audit and documentation consolidation. **No change was made to the run
 - Rewrote `HOME-SERVER-PLAYBOOK.md` (25 chapters + appendices) and refreshed this changelog and `INFRASTRUCTURE-INVENTORY.md` to the verified state.
 - Adopted the **standing documentation rule** (playbook §1.4 and Chapter 24): every future change or new service updates the playbook chapter, a dated entry here, and the inventory in the same task. A new service must have a playbook section, not just a changelog line.
 - Recorded the 2026-11-12 20:36 post-reboot Tetragon verification in `homelab-master-build-plan.md` §31/§57: four policies auto-loaded with `NRestarts=0`, the `core_pattern` write was still denied, and the eight container syscalls still returned `EPERM`. Documentation only; no runtime change.
+- Deployed **PostgreSQL 18.7** (`docker.io/library/postgres:18.7-trixie`) as a rootless Quadlet (`postgres.container`) on a new `data` network (`10.89.3.0/24`): `homelab` database and `homelab` user, state in `/srv/homelab/data/postgres/data`, password in a `0600` env file, no host port published.
+- Deployed **pgAdmin 4 9.19.0** (`docker.io/dpage/pgadmin4:9.19.0`) as `pgadmin.container` on `proxy` + `data`, pre-registered with the PostgreSQL server. Exposed through Caddy at `db.homelab.test` behind Authelia forward-auth.
+- Deployed **Technitium DNS Server 15.6.2** (`technitium.container`) on `proxy`, publishing `53:53` on `192.168.1.102` and `5380` on loopback. Backed up the dormant 2026-09-28 data to `/srv/homelab/backups/technitium/technitium-data-2026-11-12.tar.gz` and replaced it with a fresh tree. Created an authoritative `homelab.test` zone with A records for every vhost. Forwarders `1.1.1.3`/`1.0.0.3`; local DNSSEC validation disabled (upstream validates).
+- Enabled split DNS on the host: `systemd-resolved` routes `*.homelab.test` to Technitium and everything else to `1.1.1.3`/`1.0.0.3`. Removed the `/etc/hosts` block for `*.homelab.test` and corrected `127.0.1.1` to `homelab`.
+- Added Caddy vhosts `db.homelab.test` and `dns.homelab.test`, both behind Authelia forward-auth.
+- Verification: `check-pins.sh` 60/60 rootless + 5/5 rootful; `check-boot.sh` PASS; `dpkg --audit` clean; 0 failed units; 13 containers up; DNS resolution for all `*.homelab.test` names and external names works.
 
 ---
 
@@ -141,4 +147,4 @@ Do not assign a date to these without new evidence.
 - **Desktop stack, snapd/LXD, i386 packages, old kernels** — purged 2026-11-11 (see the 2026-11-11 entry).
 - **`16-enforce-container-namespace-apis.yaml`** — tested and archived 2026-11-11; not loaded.
 - **Prometheus, Grafana, Loki, Tempo, Uptime Kuma, Dependency-Track, GUAC, SigNoz, Coroot** — evaluated and **not installed**; do not describe them as active.
-- **Local DNS (Technitium)** — designed and configured but **not running**; Technitium data remains at `/srv/homelab/data/technitium`, and the UFW port-53 rules are dormant.
+- **Local DNS (Technitium)** — **superseded 2026-11-12**: designed and configured but not running through 2026-11-11; deployed on 2026-11-12 as `technitium.container` on `192.168.1.102:53`. The UFW port-53 rules are now live.

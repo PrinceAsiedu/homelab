@@ -90,7 +90,7 @@ Supporting packages: `uidmap 1:4.17.4-2ubuntu3`, `slirp4netns 1.3.3-1`.
 
 ## 4. Containers
 
-Nine rootless containers run under `ipsix`; one rootful container runs as a deliberate security exception. All ten are `Up` with `RestartCount=0`.
+Twelve rootless containers run under `ipsix`; one rootful container runs as a deliberate security exception. All thirteen are `Up` with `RestartCount=0`.
 
 | Container | Image (pin) | Networks | Host exposure | State |
 |---|---|---|---|---|
@@ -103,6 +103,9 @@ Nine rootless containers run under `ipsix`; one rootful container runs as a deli
 | `netdata` | `docker.io/netdata/netdata:v2.12.3` | `proxy` | none published | Up, **healthy** |
 | `openobserve` | `public.ecr.aws/zinclabs/openobserve:v1.1.2` | `proxy` | none published | Up |
 | `alloy` | `docker.io/grafana/alloy:v1.21.3` | `proxy` | none published | Up |
+| `pgadmin` | `docker.io/dpage/pgadmin4:9.19.0` | `proxy`, `data` | none published (behind Caddy) | Up |
+| `postgres` | `docker.io/library/postgres:18.7-trixie` | `data` | none published | Up, **healthy** |
+| `technitium` | `docker.io/technitium/dns-server:15.6.2` | `proxy` | `192.168.1.102:53` (tcp+udp), `127.0.0.1:5380` | Up, **healthy** |
 | `tetragon` | `quay.io/cilium/tetragon:v1.8.0` | `none` | none (unix socket only) | Up (**rootful**) |
 
 Notable container settings (from the Quadlets):
@@ -112,6 +115,9 @@ Notable container settings (from the Quadlets):
 - `tetragon` uses `PodmanArgs=--privileged --pid=host --cgroupns=host` and `Network=none`.
 - `openobserve` takes credentials via `EnvironmentFile=/srv/homelab/data/openobserve/openobserve.env` (mode `0600`), not `Environment=`.
 - `alloy` exposes its own admin UI only on `127.0.0.1:12345` inside the container.
+- `postgres` uses `UserNS=keep-id:uid=999,gid=999` and stores state in `/srv/homelab/data/postgres/data`; no host port is published.
+- `pgadmin` uses `UserNS=keep-id:uid=5050,gid=5050` and is pre-registered with the `postgres` server via `servers.json`.
+- `technitium` publishes `53` on `192.168.1.102` (tcp+udp) and `5380` on loopback; config lives in `/srv/homelab/data/technitium/dns`.
 
 **Historical leftovers (not part of the architecture):** four stopped containers using floating Authelia `latest` images — `focused_vaughan`, `recursing_joliot`, `eloquent_lumiere`, `zen_carson`. They exited weeks before the audit and publish nothing.
 
@@ -124,6 +130,7 @@ Notable container settings (from the Quadlets):
 | `proxy` | `10.89.0.0/24` | caddy, authelia, forgejo, woodpecker-server, zot, netdata, openobserve, alloy |
 | `internal` | `10.89.1.0/24` | forgejo |
 | `ci` | `10.89.2.0/24` | woodpecker-server, woodpecker-agent |
+| `data` | `10.89.3.0/24` | postgres, pgadmin |
 | `podman` | `10.88.0.0/16` | default; unused by these services |
 
 Service-to-service traffic uses container names on these networks; no subnet is hard-coded in configuration.
@@ -144,6 +151,8 @@ TLS is the Caddy **internal CA**. Expected unauthenticated response codes are th
 | `registry.homelab.test` | `zot:5000` | Zot own `401` / htpasswd / OIDC | **200** (`/`), **401** (`/v2/`) |
 | `netdata.homelab.test` | `netdata:19999` | Authelia forward-auth | 302 → `auth.homelab.test` |
 | `observe.homelab.test` | `openobserve:5080` | Authelia forward-auth **plus** OpenObserve login | 302 → `auth.homelab.test` |
+| `db.homelab.test` | `pgadmin:80` | Authelia forward-auth **plus** pgAdmin login | 302 → `auth.homelab.test` |
+| `dns.homelab.test` | `technitium:5380` | Authelia forward-auth **plus** Technitium login | 302 → `auth.homelab.test` |
 
 `homelab.homelab.test` does **not** resolve (canonical name is `homelab.test`). `registry.homelab.test/v2/` returning `401` unauthenticated is the intended OCI behaviour, not a fault.
 
@@ -158,9 +167,10 @@ TLS is the Caddy **internal CA**. Expected unauthenticated response codes are th
 | 22 | TCP | `0.0.0.0`, `[::]` | `sshd` | LAN | key-only |
 | 80 | TCP | `*` | Caddy (`rootlessport`) | LAN | HTTP |
 | 443 | TCP | `*` | Caddy (`rootlessport`) | LAN | TLS |
-| 53 | UDP/TCP | `127.0.0.53`, `127.0.0.54` | `systemd-resolved` | rule for `192.168.1.102` only | **no listener on LAN IP**; dormant |
+| 53 | UDP/TCP | `127.0.0.53`, `127.0.0.54`, `192.168.1.102` | `systemd-resolved` (loopback), `technitium` (LAN) | LAN | live; Technitium authoritative |
 | 8000 | TCP | `0.0.0.0`, `[::]` | `legacy-printer-app` | LAN | unintended |
 | 8445 | TCP | `192.168.1.102` | `code-server` | LAN | **no authentication** |
+| 5380 | TCP | `127.0.0.1` | Technitium (`rootlessport`) | loopback only | behind Caddy at `dns.homelab.test` |
 | 9091 | TCP | `127.0.0.1` | Authelia (`rootlessport`) | loopback only | behind Caddy |
 | 11434 | TCP | `*` | `ollama` | **no rule** | bound to all interfaces |
 | 41641 | UDP | `0.0.0.0`, `[::]` | `tailscaled` | — | Tailscale |
@@ -185,7 +195,7 @@ Default: deny (incoming), allow (outgoing), deny (routed)
 [ 9] 8000/tcp              ALLOW IN  192.168.1.0/24
 ```
 
-Rules 4–6 and 8 have no matching listener on the host; they are documented as stale/dormant rather than assumed useful.
+Rules 6 and 8 have no matching listener on the host; rules 4–5 are live (Technitium on `192.168.1.102:53`). Stale/dormant rules are documented rather than assumed useful.
 
 **SSH (`openssh-server 1:10.2p1-2ubuntu3.8`):**
 
@@ -209,6 +219,7 @@ Passwordless sudo: `/etc/sudoers` grants `ipsix ALL=(ALL:ALL) NOPASSWD:ALL`.
 ```text
 alloy.service            authelia.service         caddy.service
 forgejo.service          netdata.service          openobserve.service
+pgadmin.service          postgres.service         technitium.service
 woodpecker-agent.service woodpecker-server.service zot.service
 ```
 
@@ -282,24 +293,16 @@ The full policy YAML is reproduced in [Appendix D of the playbook](HOME-SERVER-P
 
 ## 10. DNS
 
-**Local DNS is NOT deployed.**
+**Local DNS is deployed (2026-11-12).**
 
-- No DNS container, no DNS unit, and no listener on `192.168.1.102:53`.
-- `systemd-resolved` answers on `127.0.0.53`/`127.0.0.54` only.
-- Technitium was designed and configured; its data remains at `/srv/homelab/data/technitium/` (`dns.config`, `zones/`, `scopes/`, `cache.bin`, etc.), but nothing runs it.
-- The UFW port-53 rules for `192.168.1.102` are **dormant**.
-- `*.homelab.test` resolution depends on `/etc/hosts` entries on each client:
-
-```text
-192.168.1.102 homelab.test
-192.168.1.102 git.homelab.test
-192.168.1.102 auth.homelab.test
-192.168.1.102 test.homelab.test
-192.168.1.102 ci.homelab.test
-192.168.1.102 registry.homelab.test
-192.168.1.102 netdata.homelab.test
-192.168.1.102 observe.homelab.test
-```
+- `technitium` container (`docker.io/technitium/dns-server:15.6.2`) listens on `192.168.1.102:53` (UDP+TCP) and `127.0.0.1:5380` (web console).
+- `systemd-resolved` still answers on `127.0.0.53`/`127.0.0.54` for the host; split DNS routes `*.homelab.test` to Technitium and everything else to `1.1.1.3`/`1.0.0.3`.
+- Authoritative zone `homelab.test` (Primary) contains A records for `homelab.test`, `auth`, `git`, `test`, `ci`, `registry`, `netdata`, `observe`, `db`, and `dns`, all pointing at `192.168.1.102`.
+- Forwarders: `1.1.1.3`, `1.0.0.3` (UDP, concurrent). Local DNSSEC validation is disabled; the forwarders validate upstream.
+- The UFW port-53 rules for `192.168.1.102` are **live**.
+- Admin console: `dns.homelab.test` (Caddy, Authelia forward-auth, then Technitium login). Loopback break-glass: `http://127.0.0.1:5380`.
+- The legacy `/etc/hosts` block for `*.homelab.test` has been removed from the host.
+- Old Technitium data from 2026-09-28 was backed up to `/srv/homelab/backups/technitium/technitium-data-2026-11-12.tar.gz`.
 
 ---
 
@@ -329,6 +332,10 @@ All state is bind-mounted from `/srv/homelab/data/` (owner `ipsix:ipsix`, mode `
 | `/srv/homelab/data/openobserve/.root_password` | ipsix:ipsix | 0600 |
 | `/srv/homelab/data/alloy/config.alloy` | ipsix:ipsix | 0600 (contains an auth header) |
 | `/srv/homelab/data/netdata/lib/netdata.api.key` | 100200:100200 | 0600 |
+| `/srv/homelab/data/postgres/secrets/postgres.env` | ipsix:ipsix | 0600 |
+| `/srv/homelab/data/pgadmin/secrets/pgadmin.env` | ipsix:ipsix | 0600 |
+| `/srv/homelab/data/pgadmin/servers.json` | ipsix:ipsix | 0600 (contains DB password) |
+| `/srv/homelab/data/technitium/secrets/admin_password` | ipsix:ipsix | 0600 |
 | Caddy CA private keys (`caddy/pki/authorities/local/*.key`) | ipsix:ipsix | 0600 |
 | Caddy per-vhost cert keys (`caddy/data/.../certificates/local/*/*.key`) | ipsix:ipsix | 0600 |
 
@@ -358,7 +365,10 @@ All state is bind-mounted from `/srv/homelab/data/` (owner `ipsix:ipsix`, mode `
 | `/srv/homelab/data/policy/{pinning.rego,pins.json}` | Host copy of the CI pinning gate |
 | `/srv/homelab/data/signing/` | cosign key material |
 | `/srv/homelab/data/tetragon/` | Policies, logs, socket, archive |
-| `/srv/homelab/data/technitium/` | Dormant DNS data (no service) |
+| `/srv/homelab/data/postgres/` | PostgreSQL data + secrets |
+| `/srv/homelab/data/pgadmin/` | pgAdmin state + servers.json + secrets |
+| `/srv/homelab/data/technitium/dns/` | Technitium zones, settings, cache, logs |
+| `/srv/homelab/data/technitium/secrets/` | Technitium admin password |
 
 **Quadlet sources (with historical `.bak` copies):**
 
@@ -482,7 +492,8 @@ wireplumber       0.5.13-1ubuntu1.1      # present again; user units active
 | G5 | `legacy-printer-app` on `0.0.0.0:8000` | Live, unintended | Disable and mask |
 | G6 | Passwordless sudo for `ipsix` | `NOPASSWD:ALL` | Require a password or scope the rule |
 | G7 | Stale UFW rules (53, 8443, 2222) | No listeners | Confirm intent, then remove |
-| G8 | Local DNS | Designed, **not deployed** | Deploy Technitium or formalise `/etc/hosts` management |
+| G8 | Local DNS | **Deployed** (2026-11-12) | Technitium live; client DNS settings remain manual |
+| G13 | DNSSEC validation in Technitium | Disabled | Forwarders validate upstream; re-enable if UDP 53 egress to authorities is fixed |
 | G9 | `X11Forwarding`/`AllowTcpForwarding` enabled | Live | Disable if no tunnelling is needed |
 | G10 | 100 Mb/s link | Two-pair cable | Replace with four-pair Cat5e/Cat6 |
 | G11 | PipeWire/WirePlumber present despite cleanup | Live | Decide whether to remove again |
@@ -496,7 +507,7 @@ wireplumber       0.5.13-1ubuntu1.1      # present again; user units active
 
 | Date | Change |
 |---|---|
-| 2026-11-12 | Rewritten from the verified read-only audit. Kernel `7.0.0-43-generic`; rootful Tetragon confirmed active with four policies; host services `ollama`/`code-server`/`legacy-printer-app` documented; SMART attributes recorded; local-DNS and backup gaps stated explicitly. Standing documentation rule adopted (playbook §1.4, Chapter 24). |
+| 2026-11-12 | Rewritten from the verified read-only audit. Kernel `7.0.0-43-generic`; rootful Tetragon confirmed active with four policies; host services `ollama`/`code-server`/`legacy-printer-app` documented; SMART attributes recorded; local-DNS and backup gaps stated explicitly. Standing documentation rule adopted (playbook §1.4, Chapter 24). PostgreSQL 18.7, pgAdmin 9.19.0, and Technitium 15.6.2 deployed; local DNS live with split DNS; `*.homelab.test` now served by Technitium. |
 | 2026-11-11 | Initial inventory (kernel `7.0.0-42-generic`); several items marked "reverify". |
 
 *Superseded statements from the 2026-11-11 revision are retained in [`CHANGELOG.md`](CHANGELOG.md), not silently overwritten here.*

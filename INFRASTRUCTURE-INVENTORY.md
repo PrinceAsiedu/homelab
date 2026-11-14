@@ -129,7 +129,7 @@ Notable container settings (from the Quadlets):
 - `open-webui` has `RAG_EMBEDDING_ENGINE` **empty** (local sentence-transformers MiniLM, 384-dim), `VECTOR_DB=chroma`, `ENABLE_OLLAMA_API=true`, and `OLLAMA_BASE_URL=http://192.168.1.101:11434`; `ENABLE_SIGNUP=true` is temporary until the first admin exists.
 - `syncthing` publishes its GUI on loopback only, sync ports on `192.168.1.102`, and mounts `/srv/homelab/data/knowledge/source/Books` at `/data/Books` as a **receive-only** folder.
 
-**External LAN dependency (not on this host):** Ollama `0.40.16` at `192.168.1.101:11434` on the MacBook M4, serving `qwen3.5:9B` (9.7B, `nvfp4`/MLX, 262,144-token context, vision/tools/thinking). Both front ends use it for generation only; if it is offline, chat fails but embeddings, stored documents, and sync are unaffected. No cloud provider is configured anywhere.
+**External LAN dependency (not on this host):** Ollama `0.40.16` at `192.168.1.101:11434` on the MacBook M4 (address DHCP-reserved on the router), serving `qwen3.5:9B` (9.7B, `nvfp4`/MLX, 262,144-token context, vision/tools/thinking). Both front ends use it for generation only; if it is offline, chat fails but embeddings, stored documents, and sync are unaffected. No cloud provider is configured anywhere.
 
 **Historical leftovers (not part of the architecture):** four stopped containers using floating Authelia `latest` images — `focused_vaughan`, `recursing_joliot`, `eloquent_lumiere`, `zen_carson`. They exited weeks before the audit and publish nothing.
 

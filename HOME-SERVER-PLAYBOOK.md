@@ -5596,6 +5596,8 @@ Inference runs on the **MacBook M4 at `192.168.1.101:11434`**, not on this serve
 | Model | `qwen3.5:9B` — 9.7B parameters, `nvfp4`/MLX, 262,144-token context |
 | Capabilities | completion, vision, tools, thinking |
 
+The Mac's address is **DHCP-reserved on the router**, so it should stay at `192.168.1.101`. If it ever changes, update `OLLAMA_BASE_URL` (Open WebUI) and `OLLAMA_BASE_PATH` (AnythingLLM) and restart both. A sleeping or firewalled Mac presents as `connection refused` on `11434` even though the host still answers ping.
+
 Wiring:
 
 | App | Variables | Where |

@@ -1104,7 +1104,8 @@ Host name resolution:
 - `/etc/systemd/resolved.conf.d/10-homelab-dns.conf` routes `*.homelab.test` to `192.168.1.102` (Technitium) and keeps `1.1.1.3`/`1.0.0.3` on `enp2s0` for everything else.
 - The `/etc/hosts` block for `*.homelab.test` was removed; `127.0.1.1` now maps to `homelab`.
 - The same split-DNS pattern is used on the workstation `silk-dome` (`/etc/systemd/resolved.conf.d/10-homelab-dns.conf`, global `DNS=192.168.1.102`, `Domains=~homelab.test`). Its `/etc/hosts` block was removed on 2026-11-14.
-- Clients resolve the vhosts only when they use `192.168.1.102` as DNS, or a split-DNS rule for `homelab.test`. Router DHCP and Tailscale split DNS are manual follow-ups.
+- Clients resolve the vhosts only when they use `192.168.1.102` as DNS, or a split-DNS rule for `homelab.test`. As of 2026-11-14 the router advertises `192.168.1.102` as the primary DHCP DNS; Tailscale split DNS (`homelab.test` → `100.117.235.97`) is still a manual follow-up.
+- Do **not** advertise a public resolver as a secondary DHCP DNS. Some clients bypass the primary and then fail `*.homelab.test`; Technitium already forwards external names.
 
 Historical note: the data directory at `/srv/homelab/data/technitium/` previously held a Technitium configuration from 2026-09-28. It was backed up to `/srv/homelab/backups/technitium/technitium-data-2026-11-12.tar.gz` and replaced with a fresh data tree during this deployment.
 

@@ -301,7 +301,8 @@ The full policy YAML is reproduced in [Appendix D of the playbook](HOME-SERVER-P
 - Forwarders: `1.1.1.3`, `1.0.0.3` (UDP, concurrent). Local DNSSEC validation is disabled; the forwarders validate upstream.
 - The UFW port-53 rules for `192.168.1.102` are **live**.
 - Admin console: `dns.homelab.test` (Caddy, Authelia forward-auth, then Technitium login). Loopback break-glass: `http://127.0.0.1:5380`.
-- The legacy `/etc/hosts` block for `*.homelab.test` has been removed from the host and from the workstation `silk-dome` (2026-11-14). Both use split DNS; other LAN clients still need `192.168.1.102` as their resolver.
+- The legacy `/etc/hosts` block for `*.homelab.test` has been removed from the host and from the workstation `silk-dome` (2026-11-14). Both use split DNS; the router advertises `192.168.1.102` as the primary DHCP DNS for other LAN clients.
+- All ten `*.homelab.test` names answer over UDP and TCP from `192.168.1.102`; external names forward correctly. A public secondary DHCP DNS would let clients bypass Technitium and fail local names.
 - Old Technitium data from 2026-09-28 was backed up to `/srv/homelab/backups/technitium/technitium-data-2026-11-12.tar.gz`.
 
 ---

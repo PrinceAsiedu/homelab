@@ -16,7 +16,8 @@ Completed the move from `/etc/hosts` to local DNS on the two machines under dire
 - Configured split DNS on the workstation `silk-dome`: `/etc/systemd/resolved.conf.d/10-homelab-dns.conf` with global `DNS=192.168.1.102` and `Domains=~homelab.test`, leaving `1.1.1.3`/`1.0.0.3` on `eno1` for everything else.
 - Removed the `*.homelab.test` block from `silk-dome`'s `/etc/hosts` (backup at `/etc/hosts.bak.2026-11-14`), preserving `localhost`, `127.0.1.1 silk-dome`, and the IPv6 boilerplate.
 - Verified from `silk-dome`: `getent hosts` resolves `homelab.test`, `git`, `db`, and `dns` to `192.168.1.102`; `https://git.homelab.test/` returns `200`, and `db`/`dns` return `302` to the Authelia portal.
-- Remaining client work is outside these two machines: router DHCP or per-device DNS must point at `192.168.1.102`, and Tailscale split DNS (`homelab.test` → `100.117.235.97`) is still manual.
+- Router DHCP now advertises `192.168.1.102` as the primary DNS. Verified from a client: all ten `*.homelab.test` names resolve to `192.168.1.102` over UDP and TCP, external names forward correctly, and every vhost responds (`auth` 200, `git` 200, `registry` `/v2/` 401, `ci` `/healthz` 204; `homelab`, `test`, `ci`, `netdata`, `observe`, `db`, `dns` 302 to Authelia).
+- Remaining client work is outside these two machines: Tailscale split DNS (`homelab.test` → `100.117.235.97`) is still manual, and a public secondary DHCP DNS should be avoided because clients may bypass Technitium.
 
 ---
 

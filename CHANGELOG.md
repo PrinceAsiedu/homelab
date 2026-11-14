@@ -10,7 +10,9 @@
 
 ## 2026-11-14
 
-Completed the move from `/etc/hosts` to local DNS on the two machines under direct control. **No change to the `homelab` services themselves.**
+### Local DNS cutover on the two controlled machines
+
+Completed the move from `/etc/hosts` to local DNS on the two machines under direct control. **No change to the `homelab` services themselves in this part of the work.**
 
 - Confirmed the `homelab` server `/etc/hosts` has no `*.homelab.test` entries and resolves them through Technitium (`resolvectl query git.homelab.test` → `192.168.1.102`).
 - Configured split DNS on the workstation `silk-dome`: `/etc/systemd/resolved.conf.d/10-homelab-dns.conf` with global `DNS=192.168.1.102` and `Domains=~homelab.test`, leaving `1.1.1.3`/`1.0.0.3` on `eno1` for everything else.
@@ -18,6 +20,30 @@ Completed the move from `/etc/hosts` to local DNS on the two machines under dire
 - Verified from `silk-dome`: `getent hosts` resolves `homelab.test`, `git`, `db`, and `dns` to `192.168.1.102`; `https://git.homelab.test/` returns `200`, and `db`/`dns` return `302` to the Authelia portal.
 - Router DHCP now advertises `192.168.1.102` as the primary DNS. Verified from a client: all ten `*.homelab.test` names resolve to `192.168.1.102` over UDP and TCP, external names forward correctly, and every vhost responds (`auth` 200, `git` 200, `registry` `/v2/` 401, `ci` `/healthz` 204; `homelab`, `test`, `ci`, `netdata`, `observe`, `db`, `dns` 302 to Authelia).
 - Remaining client work is outside these two machines: Tailscale split DNS (`homelab.test` → `100.117.235.97`) is still manual, and a public secondary DHCP DNS should be avoided because clients may bypass Technitium.
+
+### Knowledge library, document sync, and local AI front ends
+
+Deployed a private document library and two local-first AI front ends. All four services are rootless Quadlets with `[Install] WantedBy=default.target`; no model provider is configured, so inference is intended to run on the MacBook M4 over the LAN rather than on this server.
+
+- Created the `knowledge` Podman network (`10.89.4.0/24`) and `/srv/homelab/data/knowledge/source/Books` as the receive-only sync destination. App state lives under `/srv/homelab/data/{open-webui,anythingllm,pgvector,syncthing}`; each service has a `0600` env file and empty backup target directories under `/srv/homelab/backups/`.
+- Deployed **pgvector** (`docker.io/pgvector/pgvector:pg18-trixie`) on `knowledge`, no host port. PostgreSQL 18 with the `vector` extension `0.8.7` in database `anythingllm`, user `vectors`. The pre-existing `postgres` container was not touched.
+- Deployed **Open WebUI** (`ghcr.io/open-webui/open-webui:v0.13.3`) on `proxy`, `192.168.1.102:8080`, `WEBUI_URL=https://chat.homelab.test`. `RAG_EMBEDDING_ENGINE` is **empty** (local `sentence-transformers/all-MiniLM-L6-v2`, 384-dim) with `RAG_EMBEDDING_MODEL_AUTO_UPDATE=false`; Chroma is the vector store; `ENABLE_OPENAI_API=false`; telemetry off. `ENABLE_SIGNUP=true` and `DEFAULT_USER_ROLE=pending` are temporary until the first administrator exists.
+- Deployed **AnythingLLM** (`docker.io/mintplexlabs/anythingllm:1.19.0`) on `proxy` + `knowledge`, `192.168.1.102:3001`, with `VECTOR_DB=pgvector` and `EMBEDDING_ENGINE=native`. Runs as `User=0:0`; `UserNS=keep-id` is forbidden because it triggers a `storage-chown-by-maps` loop.
+- Deployed **Syncthing** (`docker.io/syncthing/syncthing:2.1.7`) on `proxy`. GUI on `127.0.0.1:8384` only; `22000/tcp+udp` and `21027/udp` on `192.168.1.102`. Folder `books` is **receive only** with staggered versioning (`maxAge` 30 days, hourly cleanup).
+- Installed Syncthing 2.1.7 on the laptop `silk-dome` from the GPG-verified release tarball, running as `~/.config/systemd/user/syncthing.service` with linger enabled. Folder is **send only** at `~/Desktop/Books`.
+- Enforced PDF/Markdown scope with `~/Desktop/Books/.stignore`. Syncthing is **first-match-wins**, so the negated patterns must precede the catch-all:
+  ```text
+  (?i)!*.pdf
+  (?i)!*.md
+  *
+  ```
+  A leading `*` silently ignored the entire folder during the first attempt.
+- Sync verified: **205 PDF files, 5,994,476,340 bytes**; all 205 SHA-256 checksums match the laptop; no non-PDF/Markdown content arrived; the source library was not modified. The only extra file on the server is Syncthing's own `.stfolder` marker.
+- Added Caddy vhosts `chat`, `llm`, and `sync`, all behind Authelia forward-auth; `caddy validate` passed and the config was reloaded. Added Technitium A records for `chat`, `llm`, and `sync` → `192.168.1.102`; all three resolve and return `302` to the Authelia portal.
+- Added UFW rules 10–14: `8080/tcp`, `3001/tcp`, `22000/tcp`, `22000/udp`, `21027/udp`, all from `192.168.1.0/24` only. Nothing is exposed to the internet.
+- Smoke-tested on this non-AVX2 host: MiniLM embedding returns a 384-dimension vector and a Chroma collection accepts and counts an embedding. AnythingLLM reaches pgvector (`current_database=anythingllm`, `vector 0.8.7`).
+- Full reboot test passed: 16 rootless + 1 rootful containers up, the four new services healthy, the folder idle at 205 files, and 0 failed user or system units. UFW, DNS, vhosts, pgvector data, and app data all persisted.
+- Not done yet: an LLM provider (MacBook M4 Ollama pending), operator-created admin accounts, a real document upload through either UI, and backups of the four new data directories.
 
 ---
 

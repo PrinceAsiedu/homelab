@@ -38,7 +38,8 @@
 22. [Reprovisioning guide](#22-reprovisioning-guide)
 23. [Troubleshooting catalogue](#23-troubleshooting-catalogue)
 24. [Living documentation and change control](#24-living-documentation-and-change-control)
-25. [Appendices](#25-appendices)
+25. [Knowledge, documents, and local AI](#25-knowledge-documents-and-local-ai)
+26. [Appendices](#26-appendices)
 
 ---
 
@@ -147,6 +148,14 @@ LAN 192.168.1.0/24                     Tailscale tailnet
                                       (forward-auth + native login)
         +-- db.homelab.test       -> pgAdmin :80 (forward-auth, pgAdmin login behind it)
         +-- dns.homelab.test      -> Technitium :5380 (forward-auth, Technitium login behind it)
+        +-- chat.homelab.test     -> Open WebUI :8080 (forward-auth)
+        +-- llm.homelab.test      -> AnythingLLM :3001 (forward-auth)
+        +-- sync.homelab.test     -> Syncthing :8384 (forward-auth)
+
+   Laptop silk-dome 192.168.1.104
+        +-- Syncthing send-only  ~/Desktop/Books (PDF/Markdown only)
+        +-- 22000 tcp/udp, 21027/udp --> Syncthing receive-only
+             /srv/homelab/data/knowledge/source/Books
 
    DNS :53 on 192.168.1.102 is served by the Technitium container
          (UDP+TCP). Host name resolution uses split DNS: Technitium for
@@ -163,7 +172,7 @@ LAN 192.168.1.0/24                     Tailscale tailnet
 
 ### 2.3 Container inventory
 
-Twelve rootless containers run under `ipsix`; one rootful container runs as a deliberate security exception.
+Sixteen rootless containers run under `ipsix`; one rootful container runs as a deliberate security exception.
 
 | Container | Image pin | Networks | Host exposure | Current state |
 |---|---|---|---|---|
@@ -179,6 +188,10 @@ Twelve rootless containers run under `ipsix`; one rootful container runs as a de
 | `pgadmin` | `docker.io/dpage/pgadmin4:9.19.0` | `proxy`, `data` | none published (behind Caddy) | Up |
 | `postgres` | `docker.io/library/postgres:18.7-trixie` | `data` | none published | Up, healthy |
 | `technitium` | `docker.io/technitium/dns-server:15.6.2` | `proxy` | `192.168.1.102:53` (tcp+udp), `127.0.0.1:5380` | Up, healthy |
+| `pgvector` | `docker.io/pgvector/pgvector:pg18-trixie` | `knowledge` | none published | Up, healthy |
+| `open-webui` | `ghcr.io/open-webui/open-webui:v0.13.3` | `proxy` | `192.168.1.102:8080` | Up, healthy |
+| `anythingllm` | `docker.io/mintplexlabs/anythingllm:1.19.0` | `proxy`, `knowledge` | `192.168.1.102:3001` | Up, healthy |
+| `syncthing` | `docker.io/syncthing/syncthing:2.1.7` | `proxy` | `127.0.0.1:8384`, `192.168.1.102:22000` (tcp+udp), `192.168.1.102:21027/udp` | Up, healthy |
 | `tetragon` | `quay.io/cilium/tetragon:v1.8.0` | `none` | none; unix socket only | Up (rootful) |
 
 No named Podman volumes exist. All persistent state is bind-mounted from `/srv/homelab/data`.
@@ -197,6 +210,10 @@ No named Podman volumes exist. All persistent state is bind-mounted from `/srv/h
 | Alloy | Caddy log directory, Tetragon log directory, OpenObserve |
 | OpenObserve | `proxy`, `/srv/homelab/data/openobserve` |
 | Netdata | `proxy`, host `/proc`, `/sys`, `/` read-only |
+| pgvector | `knowledge`, `/srv/homelab/data/pgvector` |
+| AnythingLLM | `proxy` + `knowledge`, pgvector, `/srv/homelab/data/anythingllm` |
+| Open WebUI | `proxy`, local embedding model, `/srv/homelab/data/open-webui` |
+| Syncthing | `proxy`, `/srv/homelab/data/syncthing`, `/srv/homelab/data/knowledge/source/Books` |
 | Tetragon | host kernel BTF, securityfs, policy directory, log directory |
 | Host services | OS packages and local configuration only |
 
@@ -213,7 +230,7 @@ No named Podman volumes exist. All persistent state is bind-mounted from `/srv/h
 
 ## 3. Chronological implementation record
 
-The session export begins on **2026-11-09** and ends on **2026-11-11 12:43 UTC**. The live audit on **2026-11-12** is the source for current state. All times below are UTC.
+The session export begins on **2026-11-09** and ends on **2026-11-11 12:43 UTC**. The live audit on **2026-11-12** is the source for current state; later entries record changes made directly on the live host. All times below are UTC.
 
 ### 3.1 Before 2026-11-09 — foundation (historical, dates unknown)
 
@@ -344,7 +361,7 @@ Read-only audit performed over SSH. Confirmed:
 |---|---|---|
 | Kernel | `7.0.0-42-generic` during the 2026-11-11 audit | `7.0.0-43-generic` |
 | Tetragon | kprobe-only; LSM policy archived; no `lsm=` in GRUB | kprobe **and** LSM enforcement; 4 policies loaded; still no `lsm=` in GRUB because `bpf` is default-on |
-| DNS | Technitium designed and configured | Not running; `systemd-resolved` only; `/etc/hosts` provides names |
+| DNS | Technitium designed and configured | **Live**: Technitium 15.6.2 authoritative for `homelab.test`; split DNS on the host and laptop |
 | PipeWire | Purged in the 2026-11-11 cleanup narrative | Packages are installed and user units are active |
 | Desktop stack | Present at the start of 2026-11-11 | Removed |
 | Authelia OIDC | In-file comment says "not configured yet" | OIDC clients `forgejo` and `zot` are live |
@@ -353,7 +370,6 @@ Read-only audit performed over SSH. Confirmed:
 
 ---
 
----
 ### 3.7 2026-11-12 — PostgreSQL and local DNS
 
 - Deployed **PostgreSQL 18.7** (`docker.io/library/postgres:18.7-trixie`) as a rootless Quadlet (`postgres.container`) on a new `data` network (`10.89.3.0/24`), with a `homelab` database and `homelab` user. State lives in `/srv/homelab/data/postgres/data`; the password is in a `0600` env file. No host port is published.
@@ -362,6 +378,17 @@ Read-only audit performed over SSH. Confirmed:
 - Enabled split DNS on the host: `systemd-resolved` routes `*.homelab.test` to Technitium and everything else to `1.1.1.3`/`1.0.0.3`. Removed the `/etc/hosts` block for `*.homelab.test` and corrected `127.0.1.1` to `homelab`.
 - Added Caddy vhosts `db.homelab.test` and `dns.homelab.test`, both behind Authelia forward-auth.
 - Verified: `check-pins.sh` 60/60 rootless + 5/5 rootful; `check-boot.sh` PASS; `dpkg --audit` clean; 0 failed units; 13 containers up; DNS resolution for all `*.homelab.test` names and external names works.
+
+---
+
+### 3.8 2026-11-14 — Knowledge library and local AI front ends
+
+- Deployed four rootless containers on the `knowledge` network (`10.89.4.0/24`): **pgvector** (`pgvector/pgvector:pg18-trixie`), **Open WebUI** (`ghcr.io/open-webui/open-webui:v0.13.3`), **AnythingLLM** (`mintplexlabs/anythingllm:1.19.0`), and **Syncthing** (`syncthing/syncthing:2.1.7`). See [Chapter 25](#25-knowledge-documents-and-local-ai).
+- Created `/srv/homelab/data/knowledge/source/Books` as the receive-only sync destination and a new `knowledge` Podman network. App state lives under `/srv/homelab/data/{open-webui,anythingllm,pgvector,syncthing}`; secrets are `0600` env files.
+- Paired Syncthing 2.1.7 on `homelab` (receive only, staggered versioning 30 days) with the laptop `silk-dome` (send only). Scope is PDF and Markdown only, enforced by `.stignore` on the laptop. Verified 205 PDFs / 5,994,476,340 bytes with matching SHA-256 checksums and no source modification.
+- Added Caddy vhosts `chat`, `llm`, and `sync` behind Authelia forward-auth, plus Technitium A records. Added UFW rules for `8080/tcp`, `3001/tcp`, `22000/tcp+udp`, and `21027/udp`, LAN-only.
+- Verified CPU-only embedding (384-dim MiniLM) and Chroma on the non-AVX2 host, pgvector connectivity from AnythingLLM, a full reboot with all 17 containers returning healthy, and the three new HTTPS names resolving and redirecting to the Authelia portal.
+- Not yet done: an LLM provider (the MacBook M4 Ollama endpoint is pending), administrator accounts (operator-created), and a real document upload through either UI.
 
 ---
 
@@ -847,16 +874,17 @@ Notes:
 
 - `:Z` requests an SELinux label. Ubuntu runs AppArmor, not SELinux, so the suffix is effectively ignored. It is kept because it makes the intent explicit and the units remain portable.
 - `HealthCmd` runs inside the container. Images without a shell or HTTP client (Zot, OpenObserve) have no health check; their availability is tested through Caddy instead.
-- `Restart=always` plus `RestartSec` is set per unit. The observed restart count on all ten containers is 0.
+- `Restart=always` plus `RestartSec` is set per unit. The observed restart count on all sixteen rootless containers is 0.
 
 ### 7.8 Podman networks
 
 | Network | Subnet | Gateway | Members | Purpose |
 |---|---|---|---|---|
-| `proxy` | `10.89.0.0/24` | `10.89.0.1` | Caddy, Authelia, Forgejo, Woodpecker server, Zot, Netdata, OpenObserve, Alloy | HTTP ingress path |
+| `proxy` | `10.89.0.0/24` | `10.89.0.1` | Caddy, Authelia, Forgejo, Woodpecker server, Zot, Netdata, OpenObserve, Alloy, pgAdmin, Technitium, Open WebUI, AnythingLLM, Syncthing | HTTP ingress path |
 | `ci` | `10.89.2.0/24` | `10.89.2.1` | Woodpecker server, Woodpecker agent, CI step containers | Build traffic |
 | `internal` | `10.89.1.0/24` | `10.89.1.1` | Forgejo | Reserved for backend-only traffic |
 | `data` | `10.89.3.0/24` | `10.89.3.1` | PostgreSQL, pgAdmin | Database traffic, off the `proxy` network |
+| `knowledge` | `10.89.4.0/24` | `10.89.4.1` | pgvector, AnythingLLM | Vector traffic, off the `proxy` network |
 | `podman` | `10.88.0.0/16` | `10.88.0.1` | default bridge; no service depends on it | Podman default |
 
 Creation commands (historical; the networks already exist and must not be recreated):
@@ -866,6 +894,7 @@ podman network create proxy
 podman network create internal
 podman network create ci
 podman network create --subnet 10.89.3.0/24 data
+podman network create --subnet 10.89.4.0/24 knowledge
 ```
 
 Verification:
@@ -990,7 +1019,7 @@ Run it after every image change and before every reboot.
 | `enp2s0` | `192.168.1.102/24` (DHCP) | Primary LAN | up, 100 Mb/s |
 | `wlp3s0` | no address | Wi-Fi, unused | down/not configured |
 | `tailscale0` | `100.117.235.97/32` | Tailscale overlay | up |
-| `podman0`-style bridges | `10.89.0.1`, `10.89.1.1`, `10.89.2.1` | Container networks | up |
+| `podman0`-style bridges | `10.89.0.1`, `10.89.1.1`, `10.89.2.1`, `10.89.3.1`, `10.89.4.1` | Container networks | up |
 
 Gateway: `192.168.1.1`. DNS servers from DHCP are deliberately ignored; netplan pins upstream resolvers.
 
@@ -1094,7 +1123,7 @@ Deployment details:
 - Image: `docker.io/technitium/dns-server:15.6.2`, pinned.
 - Data directory: `/srv/homelab/data/technitium/dns` (bind-mounted to `/etc/dns` in the container); secrets at `/srv/homelab/data/technitium/secrets/` (mode `0700`/`0600`).
 - Admin account: `admin`, password in `/srv/homelab/data/technitium/secrets/admin_password` (mode `0600`). The value is set through `DNS_SERVER_ADMIN_PASSWORD_FILE` on first start only.
-- Authoritative zone: `homelab.test` (Primary), with A records for `homelab.test`, `auth`, `git`, `test`, `ci`, `registry`, `netdata`, `observe`, `db`, and `dns`, all pointing at `192.168.1.102`.
+- Authoritative zone: `homelab.test` (Primary), with A records for `homelab.test`, `auth`, `git`, `test`, `ci`, `registry`, `netdata`, `observe`, `db`, `dns`, `chat`, `llm`, and `sync`, all pointing at `192.168.1.102`.
 - Forwarders: `1.1.1.3`, `1.0.0.3` over UDP, with concurrent forwarding enabled. Local DNSSEC validation is **disabled** because the container cannot complete the recursive chain validation over the available path; the forwarders validate upstream.
 - Query logging is enabled; logs live under `/srv/homelab/data/technitium/dns/logs/` with 365-day retention.
 - Reverse proxy: `dns.homelab.test` -> `technitium:5380`, with `X-Real-IP` forwarded.
@@ -1189,13 +1218,16 @@ Caddy is rootless, version `2.11.9`, and mounts its configuration read-only from
 | `observe.homelab.test` | `openobserve:5080` | Authelia + OpenObserve login | `302` to portal |
 | `db.homelab.test` | `pgadmin:80` | Authelia forward-auth, then pgAdmin login | `302` to portal |
 | `dns.homelab.test` | `technitium:5380` | Authelia forward-auth, then Technitium login | `302` to portal |
+| `chat.homelab.test` | `open-webui:8080` | Authelia forward-auth | `302` to portal |
+| `llm.homelab.test` | `anythingllm:3001` | Authelia forward-auth | `302` to portal |
+| `sync.homelab.test` | `syncthing:8384` | Authelia forward-auth | `302` to portal |
 
 `registry.homelab.test/v2/` returns `401` without credentials, which is the correct OCI challenge, not an error.
 
 Verification:
 
 ```bash
-for h in auth homelab test git ci registry netdata observe db dns; do
+for h in auth homelab test git ci registry netdata observe db dns chat llm sync; do
   printf '%-24s ' "$h.homelab.test"
   curl -sk -o /dev/null -w '%{http_code} %{redirect_url}\n' "https://$h.homelab.test/"
 done
@@ -4507,12 +4539,17 @@ Everything under `/srv/homelab/data/` is state. The Quadlet files describe *how*
 | `/srv/homelab/data/technitium/dns` | Technitium zones, settings, cache | DNS service down; restore from backup or recreate |
 | `/srv/homelab/data/postgres/data` | PostgreSQL cluster (`homelab` database) | All database contents lost |
 | `/srv/homelab/data/pgadmin/data` | pgAdmin state and saved servers | Reconfigure; low value |
+| `/srv/homelab/data/pgvector/data` | AnythingLLM vector store (PostgreSQL 18 + `vector`) | Re-embed all documents |
+| `/srv/homelab/data/open-webui` | Open WebUI SQLite, uploads, Chroma, `webui.env` | Accounts, chats, and knowledge bases lost |
+| `/srv/homelab/data/anythingllm` | AnythingLLM SQLite, uploads, `anythingllm.env` | Workspaces and settings lost |
+| `/srv/homelab/data/syncthing/config` | Syncthing identity, config, index | Re-pair the laptop; rescan |
+| `/srv/homelab/data/knowledge/source/Books` | Synced PDF/Markdown library (receive only) | Re-sync from the laptop |
 
 ### 19.3 What is reproducible
 
 These can be rebuilt from the repository and the documented commands, so they do not need a byte-for-byte backup:
 
-- **Quadlet files** — all nine rootless units plus the rootful Tetragon unit. Re-create from the chapters in this book or from a copy of the two Quadlet directories.
+- **Quadlet files** — all sixteen rootless units plus the rootful Tetragon unit. Re-create from the chapters in this book or from a copy of the two Quadlet directories.
 - **Container images** — pulled by pinned tag from upstream registries. Re-pull; do not archive image layers.
 - **Registry blobs** — rebuildable by re-running the CI pipeline, except the historical `sbom-*` tags.
 - **The `/etc/hosts` block, netplan config, UFW rules, SSH config** — re-create from [Chapter 8](#8-networking-dns-and-name-resolution), [Chapter 6](#6-host-hardening), and [Chapter 7](#7-rootless-podman-and-quadlet-platform).
@@ -4801,6 +4838,10 @@ legacy-printer-app 0.0.0.0:8000     allowed from LAN
 code-server       192.168.1.102:8445 allowed from LAN; no auth
 Technitium        192.168.1.102:53  DNS service; admin UI on loopback + Caddy
 PostgreSQL        (none)            only on the `data` network; no host port
+pgvector          (none)            only on the `knowledge` network; no host port
+Open WebUI        192.168.1.102:8080 LAN-only UFW rule; also chat.homelab.test
+AnythingLLM       192.168.1.102:3001 LAN-only UFW rule; also llm.homelab.test
+Syncthing         192.168.1.102:22000 (tcp+udp), 21027/udp  LAN-only; GUI on loopback + Caddy
 ```
 
 Binding host-only services to `127.0.0.1` is the recommended defence in depth.
@@ -5173,7 +5214,7 @@ If the signing key is lost, future images can be signed with a new key, but old 
 [ ] netplan DNS override, 100 Mb/s link confirmed
 [ ] /etc/hosts vhost block
 [ ] podman installed, cgroup v2, linger enabled
-[ ] proxy/ci/internal networks created
+[ ] proxy/ci/internal/data/knowledge networks created
 [ ] Caddy running, internal CA issued
 [ ] Authelia running, auth vhost 200
 [ ] Forgejo running, git vhost 200
@@ -5184,6 +5225,9 @@ If the signing key is lost, future images can be signed with a new key, but old 
 [ ] CI pipeline green, image signed with SBOM
 [ ] check-pins.sh 45/45 rootless + 5/5 rootful
 [ ] check-boot.sh PASS 0 warnings
+[ ] knowledge network + pgvector + Open WebUI + AnythingLLM + Syncthing running
+[ ] Syncthing paired, PDF/Markdown scope verified, receive-only on the server
+[ ] chat/llm/sync vhosts + DNS records behind Authelia
 [ ] client CA + hosts entries
 [ ] backup destination configured and restore tested
 ```
@@ -5307,7 +5351,21 @@ This chapter consolidates the failure modes documented across the build and the 
 | `legacy-printer-app` listening with no purpose | Installed as a CUPS-removal dependency | `systemctl disable --now` then `mask` |
 | Ollama inference very slow | CPU-only, no GPU | Expected; the GPU was removed |
 
-### 23.11 Universal first response
+### 23.11 Knowledge, sync, and AI front ends
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Open WebUI crash-loops with `ValueError: Unknown embedding engine` | `RAG_EMBEDDING_ENGINE=sentence-transformers` | Set it to **empty**; if the bad value persisted in `webui.db`, stop the unit and clear the data directory |
+| Syncthing reports 0 files although the folder is full | `.stignore` starts with `*` | Put the negated patterns first; Syncthing is first-match-wins |
+| Syncthing cannot reach the peer | UFW, wrong device ID, or the peer has not added this device | Check `22000/tcp+udp` from the LAN; verify both device IDs; `podman logs syncthing` |
+| AnythingLLM never becomes healthy, CPU pinned | `UserNS=keep-id` started `storage-chown-by-maps` | Use `User=0:0`; kill the chown loop before restarting |
+| AnythingLLM has no vector tables yet | Tables are created on first embed | Upload one document to a workspace |
+| `sync.homelab.test` returns `502` | Caddy cannot reach `syncthing:8384` | `podman exec caddy wget -qO- http://syncthing:8384/`; verify the `proxy` network |
+| Syncthing GUI rejects the proxied Host header | Host check failed | The vhost must forward `Host: sync.homelab.test`; verify with `curl -H 'Host: sync.homelab.test'` inside Caddy |
+| Chat has no model | No provider configured | Point both front ends at the MacBook Ollama endpoint when it is available |
+| `chat`/`llm`/`sync` do not resolve | Missing Technitium A records | Add them to the `homelab.test` zone |
+
+### 23.12 Universal first response
 
 When something is wrong and the cause is not obvious:
 
@@ -5433,7 +5491,145 @@ This environment already contains one silent, latent failure that took the machi
 
 ---
 
-## 25. Appendices
+## 25. Knowledge, documents, and local AI
+
+**Current status: deployed (2026-11-14).** Four rootless containers provide a private document library and two local-first AI front ends: **Syncthing** replicates the laptop library to the server, **Open WebUI** and **AnythingLLM** provide chat and document workspaces, and **pgvector** is the vector store for AnythingLLM. No model provider is configured yet: inference is intended to run on the MacBook M4 over the LAN, not on this server.
+
+### 25.1 Components
+
+| Container | Image pin | Networks | Host exposure | Role |
+|---|---|---|---|---|
+| `pgvector` | `docker.io/pgvector/pgvector:pg18-trixie` | `knowledge` | none published | Vector store for AnythingLLM |
+| `open-webui` | `ghcr.io/open-webui/open-webui:v0.13.3` | `proxy` | `192.168.1.102:8080` | Chat UI, Chroma-backed RAG |
+| `anythingllm` | `docker.io/mintplexlabs/anythingllm:1.19.0` | `proxy`, `knowledge` | `192.168.1.102:3001` | Document workspaces, pgvector |
+| `syncthing` | `docker.io/syncthing/syncthing:2.1.7` | `proxy` | `127.0.0.1:8384`, `192.168.1.102:22000` (tcp+udp), `192.168.1.102:21027/udp` | Laptop to server document sync |
+
+The `knowledge` network is dedicated (`10.89.4.0/24`). Only AnythingLLM and pgvector are attached to it; Open WebUI and Syncthing stay on `proxy`.
+
+Quadlets live in `~/.config/containers/systemd/`: `knowledge.network`, `pgvector.container`, `open-webui.container`, `anythingllm.container`, `syncthing.container`. All carry `[Install] WantedBy=default.target` and restart automatically after reboot.
+
+### 25.2 Storage layout
+
+| Path | Mode | Purpose |
+|---|---|---|
+| `/srv/homelab/data/knowledge/source/Books` | `0750` | Receive-only sync destination for the laptop library |
+| `/srv/homelab/data/open-webui/data` | `0750` | Open WebUI SQLite, uploads, Chroma, model cache |
+| `/srv/homelab/data/open-webui/secrets/webui.env` | `0600` | `WEBUI_SECRET_KEY` |
+| `/srv/homelab/data/anythingllm/storage` | `0750` | AnythingLLM SQLite and uploads |
+| `/srv/homelab/data/anythingllm/secrets/anythingllm.env` | `0600` | JWT secret, pgvector DSN, vector/embedding settings |
+| `/srv/homelab/data/pgvector/data` | `0700` | PostgreSQL 18 data directory |
+| `/srv/homelab/data/pgvector/secrets/pgvector.env` | `0600` | PostgreSQL password |
+| `/srv/homelab/data/syncthing/config` | `0750` | Syncthing config, keys, index |
+| `/srv/homelab/backups/{open-webui,anythingllm,pgvector,syncthing}` | `0750` | Manual backup targets |
+
+Secret values are never recorded in this book. Read them from the `0600` files when needed; do not copy them into shell history or chat.
+
+The document library is **only** under `knowledge/`. Neither app mounts the sync source, so neither can write into it. AnythingLLM and Open WebUI keep their own uploads under their own data directories.
+
+### 25.3 Syncthing: pairing and scope
+
+| Side | Host | Folder | Type | Path |
+|---|---|---|---|---|
+| Laptop `silk-dome` | `192.168.1.104` | `books` | `sendonly` | `/home/ipsix/Desktop/Books` |
+| Server `homelab` | `192.168.1.102` | `books` | `receiveonly` | `/data/Books` (container) |
+
+- Device IDs are exchanged once and stored in each side's `config.xml`. They are public identifiers, but they are not reproduced here; read them from the config files.
+- The server folder uses **staggered versioning** with `maxAge` 30 days and hourly cleanup. Deletions and overwrites from the laptop are recoverable from `.stversions` for 30 days.
+- Server GUI: `https://sync.homelab.test` (Authelia), loopback break-glass `http://127.0.0.1:8384`.
+- The server publishes `22000/tcp`, `22000/udp` (QUIC) and `21027/udp` (local discovery) on `192.168.1.102`; UFW allows them from `192.168.1.0/24` only.
+- The laptop runs the official 2.1.7 tarball at `~/.local/bin/syncthing` under `~/.config/systemd/user/syncthing.service` (GPG-verified release checksum, linger enabled).
+
+**Scope is PDF and Markdown only.** This is enforced on the laptop with `.stignore`:
+
+```text
+(?i)!*.pdf
+(?i)!*.md
+*
+```
+
+Syncthing uses **first-match-wins**, and a negated pattern makes it traverse otherwise ignored subdirectories. Putting `*` first would ignore everything, including PDFs. The file itself is never synced.
+
+Both sides carry a `.stfolder` marker (plus a small marker file on the server). These are Syncthing metadata, not library content. The server is receive-only, so it never pushes changes back to the laptop.
+
+**Verified 2026-11-14:** 205 PDF files, 5,994,476,340 bytes transferred; all 205 SHA-256 checksums match the laptop; no non-PDF/Markdown content arrived; source files were not modified.
+
+To add another peer: add the device on both sides, share folder `books`, and keep the same `.stignore` on any send-only side.
+
+### 25.4 Open WebUI
+
+- `ghcr.io/open-webui/open-webui:v0.13.3`, published on `192.168.1.102:8080`, `WEBUI_URL=https://chat.homelab.test`.
+- RAG embeddings run **locally in the container**: `RAG_EMBEDDING_ENGINE` is **empty** (not `sentence-transformers`), model `sentence-transformers/all-MiniLM-L6-v2`, 384 dimensions, `RAG_EMBEDDING_MODEL_AUTO_UPDATE=false`.
+- Vector store is Chroma at `/app/backend/data/vector_db`.
+- `ENABLE_OPENAI_API=false`; telemetry disabled.
+- `ENABLE_SIGNUP=true` and `DEFAULT_USER_ROLE=pending` are temporary until the first administrator account exists. After that, set `ENABLE_SIGNUP=false` and restart.
+- Accounts are created in the web UI by the operator. No password is set or recorded by automation.
+
+`RAG_EMBEDDING_ENGINE` accepts only `''`, `ollama`, `openai`, `azure_openai`. A value of `sentence-transformers` raises `ValueError: Unknown embedding engine` at startup and the container crash-loops; the bad value can also persist in SQLite, in which case the data directory must be cleared if it was stored.
+
+CPU-only embedding and Chroma were smoke-tested on this host (no AVX2): `SentenceTransformer(...).encode()` returns a 384-dimension vector, and a Chroma collection accepts and counts an embedding.
+
+### 25.5 AnythingLLM and pgvector
+
+- `docker.io/mintplexlabs/anythingllm:1.19.0`, published on `192.168.1.102:3001`, attached to `proxy` and `knowledge`.
+- Runs as `User=0:0`. Under rootless Podman this maps to host uid 1000. Do **not** switch it to `UserNS=keep-id`: that triggered a `storage-chown-by-maps` loop that pinned a CPU core and blocked startup. No `SYS_ADMIN` capability is granted.
+- `/srv/homelab/data/anythingllm/secrets/anythingllm.env` is bind-mounted read-write at `/app/server/.env` (`0600`). It carries `JWT_SECRET`, `PGVECTOR_CONNECTION_STRING`, `VECTOR_DB=pgvector`, `EMBEDDING_ENGINE=native`.
+- pgvector runs PostgreSQL 18 with the `vector` extension (`0.8.7`) created in database `anythingllm`, user `vectors`. It is a separate container from the existing `postgres` service; that database was not modified.
+- AnythingLLM creates its vector tables lazily on first document embedding. An empty `public` schema before the first ingest is expected.
+- Connectivity from the AnythingLLM container to pgvector was verified directly (`current_database=anythingllm`, `vector 0.8.7`).
+
+### 25.6 Access and firewall
+
+| Name | LAN URL | HTTPS (Authelia) | Backend |
+|---|---|---|---|
+| Open WebUI | `http://192.168.1.102:8080` | `https://chat.homelab.test` | `open-webui:8080` |
+| AnythingLLM | `http://192.168.1.102:3001` | `https://llm.homelab.test` | `anythingllm:3001` |
+| Syncthing | `http://127.0.0.1:8384` (server only) | `https://sync.homelab.test` | `syncthing:8384` |
+
+All three HTTPS names sit behind Authelia forward-auth (`default_policy: two_factor`). DNS A records for `chat`, `llm`, and `sync` were added to the `homelab.test` zone in Technitium.
+
+UFW allows `8080/tcp`, `3001/tcp`, `22000/tcp`, `22000/udp`, and `21027/udp` from `192.168.1.0/24` only. Nothing is exposed to the internet. The Syncthing GUI is published on loopback only.
+
+### 25.7 Operations
+
+```bash
+# status
+systemctl --user status pgvector open-webui anythingllm syncthing
+
+# logs
+podman logs --tail 50 open-webui
+podman logs --tail 50 anythingllm
+podman logs --tail 50 syncthing
+
+# restart one service
+systemctl --user restart anythingllm.service
+
+# Syncthing folder status (server)
+KEY=$(grep -o '<apikey>[^<]*' /srv/homelab/data/syncthing/config/config/config.xml | sed 's/<apikey>//')
+curl -fsS -H "X-API-Key: $KEY" 'http://127.0.0.1:8384/rest/db/status?folder=books'
+
+# force a rescan on the laptop
+KEY=$(grep -o '<apikey>[^<]*' ~/.local/state/syncthing/config.xml | sed 's/<apikey>//')
+curl -fsS -X POST -H "X-API-Key: $KEY" 'http://127.0.0.1:8384/rest/db/scan?folder=books'
+
+# pgvector health and extension
+podman exec pgvector pg_isready -U vectors -d anythingllm
+podman exec pgvector psql -U vectors -d anythingllm -c 'select extname, extversion from pg_extension;'
+```
+
+Adding documents: upload them through the Open WebUI or AnythingLLM UI into the operator's own workspace. Bulk ingestion is a manual, deliberate step; the sync destination is not mounted into either app.
+
+### 25.8 Known limitations
+
+1. **No model provider yet.** Chat is not usable until the MacBook M4 Ollama endpoint is reachable. Both front ends can still embed and store documents locally.
+2. **Switching embedders re-embeds everything.** Moving from the local MiniLM embedder to an Ollama embedding model invalidates existing vectors; plan a full re-ingest.
+3. **Open WebUI signup is still enabled** until the first administrator account is created.
+4. **Chroma is smoke-tested, not load-tested.** A real document upload through the UI is still the acceptance test.
+5. **No automated backups.** The directories above are copy targets for a manual stop-copy-start or database dump.
+6. **Single failing HDD.** See [Chapter 20](#20-security-model-and-known-risks).
+
+---
+
+## 26. Appendices
 
 ### Appendix A: Read-only verification script
 
@@ -5541,9 +5737,11 @@ echo "===== guards ====="
 
 | Network | Subnet | Members |
 |---|---|---|
-| `proxy` | `10.89.0.0/24` | caddy, authelia, forgejo, woodpecker-server, zot, netdata, openobserve, alloy |
+| `proxy` | `10.89.0.0/24` | caddy, authelia, forgejo, woodpecker-server, zot, netdata, openobserve, alloy, pgadmin, technitium, open-webui, anythingllm, syncthing |
 | `ci` | `10.89.2.0/24` | woodpecker-server, woodpecker-agent |
 | `internal` | `10.89.1.0/24` | forgejo |
+| `data` | `10.89.3.0/24` | postgres, pgadmin |
+| `knowledge` | `10.89.4.0/24` | pgvector, anythingllm |
 | `podman` | `10.88.0.0/16` | default (unused by these services) |
 
 ### Appendix C: File, directory, and permission map

@@ -125,9 +125,11 @@ Notable container settings (from the Quadlets):
 - `pgadmin` uses `UserNS=keep-id:uid=5050,gid=5050` and is pre-registered with the `postgres` server via `servers.json`.
 - `technitium` publishes `53` on `192.168.1.102` (tcp+udp) and `5380` on loopback; config lives in `/srv/homelab/data/technitium/dns`.
 - `pgvector` uses `UserNS=keep-id:uid=999,gid=999`, `User=999:999`, and `PGDATA=/var/lib/postgresql/18/docker`; it is the only member of the `knowledge` network besides AnythingLLM.
-- `anythingllm` runs as `User=0:0` (rootless container root maps to host uid 1000). `UserNS=keep-id` must not be used: it triggers a `storage-chown-by-maps` loop. Its env file is mounted read-write at `/app/server/.env`.
-- `open-webui` has `RAG_EMBEDDING_ENGINE` **empty** (local sentence-transformers MiniLM, 384-dim) and `VECTOR_DB=chroma`; `ENABLE_SIGNUP=true` is temporary until the first admin exists.
+- `anythingllm` runs as `User=0:0` (rootless container root maps to host uid 1000). `UserNS=keep-id` must not be used: it triggers a `storage-chown-by-maps` loop. Its env file is mounted read-write at `/app/server/.env` and sets `LLM_PROVIDER=ollama`, `OLLAMA_BASE_PATH=http://192.168.1.101:11434`, `OLLAMA_MODEL_PREF=qwen3.5:9B`, `OLLAMA_MODEL_TOKEN_LIMIT=8192`; embeddings stay on `NativeEmbedder`.
+- `open-webui` has `RAG_EMBEDDING_ENGINE` **empty** (local sentence-transformers MiniLM, 384-dim), `VECTOR_DB=chroma`, `ENABLE_OLLAMA_API=true`, and `OLLAMA_BASE_URL=http://192.168.1.101:11434`; `ENABLE_SIGNUP=true` is temporary until the first admin exists.
 - `syncthing` publishes its GUI on loopback only, sync ports on `192.168.1.102`, and mounts `/srv/homelab/data/knowledge/source/Books` at `/data/Books` as a **receive-only** folder.
+
+**External LAN dependency (not on this host):** Ollama `0.40.16` at `192.168.1.101:11434` on the MacBook M4, serving `qwen3.5:9B` (9.7B, `nvfp4`/MLX, 262,144-token context, vision/tools/thinking). Both front ends use it for generation only; if it is offline, chat fails but embeddings, stored documents, and sync are unaffected. No cloud provider is configured anywhere.
 
 **Historical leftovers (not part of the architecture):** four stopped containers using floating Authelia `latest` images — `focused_vaughan`, `recursing_joliot`, `eloquent_lumiere`, `zen_carson`. They exited weeks before the audit and publish nothing.
 
@@ -542,7 +544,7 @@ wireplumber       0.5.13-1ubuntu1.1      # present again; user units active
 | G10 | 100 Mb/s link | Two-pair cable | Replace with four-pair Cat5e/Cat6 |
 | G11 | PipeWire/WirePlumber present despite cleanup | Live | Decide whether to remove again |
 | G12 | Thermal headroom (idle 75–80 °C, one 91 °C reading) | Historical record | Monitor; clean/repaste if needed |
-| G14 | No LLM provider for Open WebUI or AnythingLLM | **None configured** | Point both at the MacBook M4 Ollama endpoint when it is reachable |
+| G14 | LLM provider for Open WebUI and AnythingLLM | **Resolved** (2026-11-14): remote Ollama `192.168.1.101:11434`, `qwen3.5:9B` | Keep the Mac reachable; no cloud fallback |
 | G15 | Open WebUI signup open (`ENABLE_SIGNUP=true`) | Temporary | Create the first admin, then set `ENABLE_SIGNUP=false` and restart |
 | G16 | No real document ingest through either UI | Storage/vector wiring only | Upload one document per app to confirm the RAG path end to end |
 | G17 | No backup of the knowledge services | Directories only | Copy or dump `open-webui`, `anythingllm`, `pgvector`, `syncthing` |
@@ -556,7 +558,7 @@ wireplumber       0.5.13-1ubuntu1.1      # present again; user units active
 
 | Date | Change |
 |---|---|
-| 2026-11-14 | Added the `knowledge` network (`10.89.4.0/24`) and four rootless services: `pgvector` (`pgvector/pgvector:pg18-trixie`), `open-webui` (`ghcr.io/open-webui/open-webui:v0.13.3`), `anythingllm` (`mintplexlabs/anythingllm:1.19.0`), and `syncthing` (`syncthing/syncthing:2.1.7`). Documented `/srv/homelab/data/knowledge/source/Books` (receive-only, 205 PDFs / 5,994,476,340 bytes) and the three new `0600` env files. Added vhosts `chat`, `llm`, `sync`; A records `chat`, `llm`, `sync`; UFW rules 10–14 (8080, 3001, 22000 tcp+udp, 21027/udp, LAN-only). Container count is now 16 rootless + 1 rootful. Recorded gaps G14–G18 (no LLM provider, open signup, no real ingest, no backups, embedder switch cost). |
+| 2026-11-14 | Added the `knowledge` network (`10.89.4.0/24`) and four rootless services: `pgvector` (`pgvector/pgvector:pg18-trixie`), `open-webui` (`ghcr.io/open-webui/open-webui:v0.13.3`), `anythingllm` (`mintplexlabs/anythingllm:1.19.0`), and `syncthing` (`syncthing/syncthing:2.1.7`). Documented `/srv/homelab/data/knowledge/source/Books` (receive-only, 205 PDFs / 5,994,476,340 bytes) and the three new `0600` env files. Added vhosts `chat`, `llm`, `sync`; A records `chat`, `llm`, `sync`; UFW rules 10–14 (8080, 3001, 22000 tcp+udp, 21027/udp, LAN-only). Container count is now 16 rootless + 1 rootful. Recorded gaps G14–G18 (no LLM provider, open signup, no real ingest, no backups, embedder switch cost). Same day, wired both front ends to remote Ollama `192.168.1.101:11434` (`qwen3.5:9B`) for generation while keeping embeddings local; G14 is now resolved. |
 | 2026-11-12 | Rewritten from the verified read-only audit. Kernel `7.0.0-43-generic`; rootful Tetragon confirmed active with four policies; host services `ollama`/`code-server`/`legacy-printer-app` documented; SMART attributes recorded; local-DNS and backup gaps stated explicitly. Standing documentation rule adopted (playbook §1.4, Chapter 24). PostgreSQL 18.7, pgAdmin 9.19.0, and Technitium 15.6.2 deployed; local DNS live with split DNS; `*.homelab.test` now served by Technitium. |
 | 2026-11-11 | Initial inventory (kernel `7.0.0-42-generic`); several items marked "reverify". |
 

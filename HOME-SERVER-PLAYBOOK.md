@@ -157,6 +157,10 @@ LAN 192.168.1.0/24                     Tailscale tailnet
         +-- 22000 tcp/udp, 21027/udp --> Syncthing receive-only
              /srv/homelab/data/knowledge/source/Books
 
+   MacBook M4 192.168.1.101
+        +-- Ollama :11434 (qwen3.5:9B) <--- Open WebUI + AnythingLLM
+             generation only; embeddings stay on the server
+
    DNS :53 on 192.168.1.102 is served by the Technitium container
          (UDP+TCP). Host name resolution uses split DNS: Technitium for
          *.homelab.test, 1.1.1.3/1.0.0.3 for everything else.
@@ -211,8 +215,8 @@ No named Podman volumes exist. All persistent state is bind-mounted from `/srv/h
 | OpenObserve | `proxy`, `/srv/homelab/data/openobserve` |
 | Netdata | `proxy`, host `/proc`, `/sys`, `/` read-only |
 | pgvector | `knowledge`, `/srv/homelab/data/pgvector` |
-| AnythingLLM | `proxy` + `knowledge`, pgvector, `/srv/homelab/data/anythingllm` |
-| Open WebUI | `proxy`, local embedding model, `/srv/homelab/data/open-webui` |
+| AnythingLLM | `proxy` + `knowledge`, pgvector, remote Ollama `192.168.1.101:11434`, `/srv/homelab/data/anythingllm` |
+| Open WebUI | `proxy`, local embedding model, remote Ollama `192.168.1.101:11434`, `/srv/homelab/data/open-webui` |
 | Syncthing | `proxy`, `/srv/homelab/data/syncthing`, `/srv/homelab/data/knowledge/source/Books` |
 | Tetragon | host kernel BTF, securityfs, policy directory, log directory |
 | Host services | OS packages and local configuration only |
@@ -388,7 +392,8 @@ Read-only audit performed over SSH. Confirmed:
 - Paired Syncthing 2.1.7 on `homelab` (receive only, staggered versioning 30 days) with the laptop `silk-dome` (send only). Scope is PDF and Markdown only, enforced by `.stignore` on the laptop. Verified 205 PDFs / 5,994,476,340 bytes with matching SHA-256 checksums and no source modification.
 - Added Caddy vhosts `chat`, `llm`, and `sync` behind Authelia forward-auth, plus Technitium A records. Added UFW rules for `8080/tcp`, `3001/tcp`, `22000/tcp+udp`, and `21027/udp`, LAN-only.
 - Verified CPU-only embedding (384-dim MiniLM) and Chroma on the non-AVX2 host, pgvector connectivity from AnythingLLM, a full reboot with all 17 containers returning healthy, and the three new HTTPS names resolving and redirecting to the Authelia portal.
-- Not yet done: an LLM provider (the MacBook M4 Ollama endpoint is pending), administrator accounts (operator-created), and a real document upload through either UI.
+- Wired both front ends to the MacBook M4 Ollama at `192.168.1.101:11434` (Ollama `0.40.16`, model `qwen3.5:9B`). Open WebUI uses `OLLAMA_BASE_URL`; AnythingLLM uses `LLM_PROVIDER=ollama` plus `OLLAMA_BASE_PATH`/`OLLAMA_MODEL_PREF`/`OLLAMA_MODEL_TOKEN_LIMIT` in its env file. Embeddings stay local. Verified a real generation through the AnythingLLM provider stack and the effective config in both apps.
+- Not yet done: administrator accounts (operator-created) and a real document upload through either UI.
 
 ---
 
@@ -5228,6 +5233,7 @@ If the signing key is lost, future images can be signed with a new key, but old 
 [ ] knowledge network + pgvector + Open WebUI + AnythingLLM + Syncthing running
 [ ] Syncthing paired, PDF/Markdown scope verified, receive-only on the server
 [ ] chat/llm/sync vhosts + DNS records behind Authelia
+[ ] remote Ollama reachable at 192.168.1.101:11434; both apps list the model
 [ ] client CA + hosts entries
 [ ] backup destination configured and restore tested
 ```
@@ -5362,7 +5368,8 @@ This chapter consolidates the failure modes documented across the build and the 
 | AnythingLLM has no vector tables yet | Tables are created on first embed | Upload one document to a workspace |
 | `sync.homelab.test` returns `502` | Caddy cannot reach `syncthing:8384` | `podman exec caddy wget -qO- http://syncthing:8384/`; verify the `proxy` network |
 | Syncthing GUI rejects the proxied Host header | Host check failed | The vhost must forward `Host: sync.homelab.test`; verify with `curl -H 'Host: sync.homelab.test'` inside Caddy |
-| Chat has no model | No provider configured | Point both front ends at the MacBook Ollama endpoint when it is available |
+| Chat has no model | No provider configured or the Mac is offline | Check `curl http://192.168.1.101:11434/api/tags`; verify `OLLAMA_BASE_URL` (Open WebUI) and `LLM_PROVIDER`/`OLLAMA_BASE_PATH` (AnythingLLM) |
+| Chat replies are empty | Thinking model consumed a tiny `num_predict` budget | Raise the token limit; `qwen3.5:9B` reasons before answering |
 | `chat`/`llm`/`sync` do not resolve | Missing Technitium A records | Add them to the `homelab.test` zone |
 
 ### 23.12 Universal first response
@@ -5493,7 +5500,7 @@ This environment already contains one silent, latent failure that took the machi
 
 ## 25. Knowledge, documents, and local AI
 
-**Current status: deployed (2026-11-14).** Four rootless containers provide a private document library and two local-first AI front ends: **Syncthing** replicates the laptop library to the server, **Open WebUI** and **AnythingLLM** provide chat and document workspaces, and **pgvector** is the vector store for AnythingLLM. No model provider is configured yet: inference is intended to run on the MacBook M4 over the LAN, not on this server.
+**Current status: deployed (2026-11-14).** Four rootless containers provide a private document library and two local-first AI front ends: **Syncthing** replicates the laptop library to the server, **Open WebUI** and **AnythingLLM** provide chat and document workspaces, and **pgvector** is the vector store for AnythingLLM. Generation runs on the **MacBook M4 at `192.168.1.101:11434`** (Ollama, `qwen3.5:9B`); embeddings stay on this server. Nothing here uses a cloud provider.
 
 ### 25.1 Components
 
@@ -5560,6 +5567,7 @@ To add another peer: add the device on both sides, share folder `books`, and kee
 - `ghcr.io/open-webui/open-webui:v0.13.3`, published on `192.168.1.102:8080`, `WEBUI_URL=https://chat.homelab.test`.
 - RAG embeddings run **locally in the container**: `RAG_EMBEDDING_ENGINE` is **empty** (not `sentence-transformers`), model `sentence-transformers/all-MiniLM-L6-v2`, 384 dimensions, `RAG_EMBEDDING_MODEL_AUTO_UPDATE=false`.
 - Vector store is Chroma at `/app/backend/data/vector_db`.
+- `ENABLE_OLLAMA_API=true` and `OLLAMA_BASE_URL=http://192.168.1.101:11434` point chat at the MacBook's Ollama. Embeddings stay local (see 25.6).
 - `ENABLE_OPENAI_API=false`; telemetry disabled.
 - `ENABLE_SIGNUP=true` and `DEFAULT_USER_ROLE=pending` are temporary until the first administrator account exists. After that, set `ENABLE_SIGNUP=false` and restart.
 - Accounts are created in the web UI by the operator. No password is set or recorded by automation.
@@ -5572,12 +5580,53 @@ CPU-only embedding and Chroma were smoke-tested on this host (no AVX2): `Sentenc
 
 - `docker.io/mintplexlabs/anythingllm:1.19.0`, published on `192.168.1.102:3001`, attached to `proxy` and `knowledge`.
 - Runs as `User=0:0`. Under rootless Podman this maps to host uid 1000. Do **not** switch it to `UserNS=keep-id`: that triggered a `storage-chown-by-maps` loop that pinned a CPU core and blocked startup. No `SYS_ADMIN` capability is granted.
-- `/srv/homelab/data/anythingllm/secrets/anythingllm.env` is bind-mounted read-write at `/app/server/.env` (`0600`). It carries `JWT_SECRET`, `PGVECTOR_CONNECTION_STRING`, `VECTOR_DB=pgvector`, `EMBEDDING_ENGINE=native`.
+- `/srv/homelab/data/anythingllm/secrets/anythingllm.env` is bind-mounted read-write at `/app/server/.env` (`0600`). It carries `JWT_SECRET`, `PGVECTOR_CONNECTION_STRING`, `VECTOR_DB=pgvector`, `EMBEDDING_ENGINE=native`, plus the Ollama provider settings `LLM_PROVIDER=ollama`, `OLLAMA_BASE_PATH`, `OLLAMA_MODEL_PREF`, and `OLLAMA_MODEL_TOKEN_LIMIT`.
 - pgvector runs PostgreSQL 18 with the `vector` extension (`0.8.7`) created in database `anythingllm`, user `vectors`. It is a separate container from the existing `postgres` service; that database was not modified.
 - AnythingLLM creates its vector tables lazily on first document embedding. An empty `public` schema before the first ingest is expected.
 - Connectivity from the AnythingLLM container to pgvector was verified directly (`current_database=anythingllm`, `vector 0.8.7`).
 
-### 25.6 Access and firewall
+### 25.6 Model provider: remote Ollama
+
+Inference runs on the **MacBook M4 at `192.168.1.101:11434`**, not on this server. The server only hosts the front ends.
+
+| Item | Value |
+|---|---|
+| Endpoint | `http://192.168.1.101:11434` |
+| Ollama version | `0.40.16` (verified 2026-11-14) |
+| Model | `qwen3.5:9B` — 9.7B parameters, `nvfp4`/MLX, 262,144-token context |
+| Capabilities | completion, vision, tools, thinking |
+
+Wiring:
+
+| App | Variables | Where |
+|---|---|---|
+| Open WebUI | `ENABLE_OLLAMA_API=true`, `OLLAMA_BASE_URL=http://192.168.1.101:11434` | `open-webui.container` |
+| AnythingLLM | `LLM_PROVIDER=ollama`, `OLLAMA_BASE_PATH=http://192.168.1.101:11434`, `OLLAMA_MODEL_PREF=qwen3.5:9B`, `OLLAMA_MODEL_TOKEN_LIMIT=8192` | `anythingllm.env` |
+
+AnythingLLM resolves the provider from `process.env.LLM_PROVIDER` (`getLLMProviderConnector`: `provider ?? LLM_PROVIDER ?? "openai"`), so the env file is sufficient; no UI step is required. Open WebUI reads `OLLAMA_BASE_URL` and falls back to it when `OLLAMA_BASE_URLS` is empty. Both containers reach the endpoint directly over the LAN; no `host.docker.internal` shim is needed.
+
+**Embeddings deliberately stay local.** Open WebUI uses in-container MiniLM (384-dim) and AnythingLLM uses `NativeEmbedder` (`Xenova/all-MiniLM-L6-v2`). The Mac has no Ollama embedding model installed, and local embeddings keep ingestion and retrieval working when the laptop is asleep. Only generation depends on the Mac being reachable.
+
+`qwen3.5:9B` is a **thinking** model: responses include a reasoning block before the answer. A very low token budget (`num_predict` around 8) can be consumed entirely by reasoning and return an empty `response`, which looks like a failure but is not.
+
+Verification (run from the server):
+
+```bash
+# reachability from the host and from each container
+curl -s http://192.168.1.101:11434/api/tags
+podman exec open-webui python -c "import urllib.request,json;print([m['name'] for m in json.load(urllib.request.urlopen('http://192.168.1.101:11434/api/tags'))['models']])"
+podman exec anythingllm node -e "fetch('http://192.168.1.101:11434/api/tags').then(r=>r.json()).then(d=>console.log(d.models.map(m=>m.name)))"
+
+# Open WebUI effective config
+podman exec -w /app/backend open-webui python -c "from open_webui.config import OLLAMA_BASE_URLS; print(OLLAMA_BASE_URLS)"
+
+# AnythingLLM effective provider
+podman exec anythingllm node -e 'require("/app/server/node_modules/dotenv").config({path:"/app/server/.env"});const {getLLMProvider}=require("/app/server/utils/helpers");const p=getLLMProvider({});console.log(p.constructor.name,p.basePath,p.model)'
+```
+
+If the Mac is offline, chat returns a connection error; documents, embeddings, and the sync library are unaffected. Do not add a cloud fallback.
+
+### 25.7 Access and firewall
 
 | Name | LAN URL | HTTPS (Authelia) | Backend |
 |---|---|---|---|
@@ -5589,7 +5638,7 @@ All three HTTPS names sit behind Authelia forward-auth (`default_policy: two_fac
 
 UFW allows `8080/tcp`, `3001/tcp`, `22000/tcp`, `22000/udp`, and `21027/udp` from `192.168.1.0/24` only. Nothing is exposed to the internet. The Syncthing GUI is published on loopback only.
 
-### 25.7 Operations
+### 25.8 Operations
 
 ```bash
 # status
@@ -5614,14 +5663,18 @@ curl -fsS -X POST -H "X-API-Key: $KEY" 'http://127.0.0.1:8384/rest/db/scan?folde
 # pgvector health and extension
 podman exec pgvector pg_isready -U vectors -d anythingllm
 podman exec pgvector psql -U vectors -d anythingllm -c 'select extname, extversion from pg_extension;'
+
+# remote Ollama reachability and model
+curl -s http://192.168.1.101:11434/api/tags
+curl -s http://192.168.1.101:11434/api/ps
 ```
 
 Adding documents: upload them through the Open WebUI or AnythingLLM UI into the operator's own workspace. Bulk ingestion is a manual, deliberate step; the sync destination is not mounted into either app.
 
-### 25.8 Known limitations
+### 25.9 Known limitations
 
-1. **No model provider yet.** Chat is not usable until the MacBook M4 Ollama endpoint is reachable. Both front ends can still embed and store documents locally.
-2. **Switching embedders re-embeds everything.** Moving from the local MiniLM embedder to an Ollama embedding model invalidates existing vectors; plan a full re-ingest.
+1. **Chat depends on the MacBook.** If `192.168.1.101:11434` is unreachable, generation fails. Embeddings, document storage, and sync stay local and keep working.
+2. **Switching embedders re-embeds everything.** Moving from the local MiniLM embedder to an Ollama embedding model (e.g. after `ollama pull nomic-embed-text`) invalidates existing vectors; plan a full re-ingest.
 3. **Open WebUI signup is still enabled** until the first administrator account is created.
 4. **Chroma is smoke-tested, not load-tested.** A real document upload through the UI is still the acceptance test.
 5. **No automated backups.** The directories above are copy targets for a manual stop-copy-start or database dump.

@@ -126,7 +126,7 @@ Notable container settings (from the Quadlets):
 - `technitium` publishes `53` on `192.168.1.102` (tcp+udp) and `5380` on loopback; config lives in `/srv/homelab/data/technitium/dns`.
 - `pgvector` uses `UserNS=keep-id:uid=999,gid=999`, `User=999:999`, and `PGDATA=/var/lib/postgresql/18/docker`; it is the only member of the `knowledge` network besides AnythingLLM.
 - `anythingllm` runs as `User=0:0` (rootless container root maps to host uid 1000). `UserNS=keep-id` must not be used: it triggers a `storage-chown-by-maps` loop. Its env file is mounted read-write at `/app/server/.env` and sets `LLM_PROVIDER=ollama`, `OLLAMA_BASE_PATH=http://192.168.1.101:11434`, `OLLAMA_MODEL_PREF=qwen3.5:9B`, `OLLAMA_MODEL_TOKEN_LIMIT=8192`; embeddings stay on `NativeEmbedder`.
-- `open-webui` has `RAG_EMBEDDING_ENGINE` **empty** (local sentence-transformers MiniLM, 384-dim), `VECTOR_DB=chroma`, `ENABLE_OLLAMA_API=true`, and `OLLAMA_BASE_URL=http://192.168.1.101:11434`; `ENABLE_SIGNUP=true` is temporary until the first admin exists.
+- `open-webui` has `RAG_EMBEDDING_ENGINE` **empty** (local sentence-transformers MiniLM, 384-dim), `VECTOR_DB=chroma`, `ENABLE_OLLAMA_API=true`, `OLLAMA_BASE_URL=http://192.168.1.101:11434`, and `ENABLE_SIGNUP=false` (the admin account exists). **Settings are persisted in the `config` table of `webui.db` and override the quadlet's `Environment=` defaults**; the Ollama endpoint must be changed in the DB or the admin UI, not just the unit file.
 - `syncthing` publishes its GUI on loopback only, sync ports on `192.168.1.102`, and mounts `/srv/homelab/data/knowledge/source/Books` at `/data/Books` as a **receive-only** folder.
 
 **External LAN dependency (not on this host):** Ollama `0.40.16` at `192.168.1.101:11434` on the MacBook M4 (address DHCP-reserved on the router), serving `qwen3.5:9B` (9.7B, `nvfp4`/MLX, 262,144-token context, vision/tools/thinking). Both front ends use it for generation only; if it is offline, chat fails but embeddings, stored documents, and sync are unaffected. No cloud provider is configured anywhere.
@@ -193,7 +193,6 @@ TLS is the Caddy **internal CA**. Expected unauthenticated response codes are th
 | 22000 | TCP/UDP | `192.168.1.102` | Syncthing (`rootlessport`) | LAN | sync protocol + QUIC |
 | 21027 | UDP | `192.168.1.102` | Syncthing (`rootlessport`) | LAN | local discovery |
 | 9091 | TCP | `127.0.0.1` | Authelia (`rootlessport`) | loopback only | behind Caddy |
-| 11434 | TCP | `*` | `ollama` | **no rule** | bound to all interfaces |
 | 41641 | UDP | `0.0.0.0`, `[::]` | `tailscaled` | — | Tailscale |
 | 34880 | TCP | `100.117.235.97%tailscale0` | `tailscaled` | — | Tailscale |
 | 323 | UDP | `127.0.0.1`, `[::1]` | `chronyd` | — | NTP |
@@ -257,7 +256,6 @@ Also active under the user manager but not service units of interest: `dbus.serv
 
 ```text
 tetragon.service                     active (rootful Quadlet)
-/etc/systemd/system/ollama.service          enabled, active (auxiliary)
 /etc/systemd/system/code-server.service     enabled, active (auxiliary)
 /usr/lib/systemd/system/legacy-printer-app.service  enabled, active (vendor)
 ```
@@ -476,15 +474,14 @@ Other values of note: `Start_Stop_Count` 5101, `Power_Cycle_Count` 3934, `G-Sens
 
 ## 14. Host services outside Podman
 
-Three services run directly on the host, outside Caddy/Authelia:
+Two services run directly on the host, outside Caddy/Authelia:
 
 | Service | Version | Package source | Bind | Auth | Unit |
 |---|---|---|---|---|---|
-| `ollama` | 0.31.1 | `absent` from dpkg (installed outside apt) | `*:11434` | none | `/etc/systemd/system/ollama.service` (enabled) |
 | `code-server` | 1.145.3 | `absent` from dpkg | `192.168.1.102:8445` | **none** (`--without-connection-token`) | `/etc/systemd/system/code-server.service` (enabled) |
 | `legacy-printer-app` | `1.0~b2-0ubuntu8` | apt (pulled in during CUPS removal) | `0.0.0.0:8000`, `[::]:8000` | its own minimal web auth | vendor unit (enabled) |
 
-`ollama` models present: `glm4:latest` (5.5 GB), `qwen2.5-coder:3b` (1.9 GB).
+A third, `ollama` (`0.31.1`, `*:11434`, models `glm4:latest` and `qwen2.5-coder:3b`), was **removed completely on 2026-11-14**: unit, binary, user, group, `~/.ollama`, and 6.9 GiB under `/usr/share/ollama`. Port 11434 is closed. It had been the accidental target of Open WebUI's persisted `host.docker.internal:11434` default.
 
 `code-server` is the single largest exposure: a full IDE as `ipsix` with no authentication, reachable from the LAN. See [Chapter 17 of the playbook](HOME-SERVER-PLAYBOOK.md#17-auxiliary-and-undocumented-host-services).
 
@@ -534,7 +531,7 @@ wireplumber       0.5.13-1ubuntu1.1      # present again; user units active
 | G1 | Off-host backup + restore test | **None** | Configure a destination and test a restore |
 | G2 | Failing disk (`/dev/sda`) | Marginal SMART | Replace the disk |
 | G3 | `code-server` unauthenticated on the LAN | Live | Disable, bind loopback, add a token, or proxy behind Authelia |
-| G4 | `ollama` bound to `0.0.0.0:11434` | Live, no UFW rule | Bind `127.0.0.1` |
+| G4 | `ollama` bound to `0.0.0.0:11434` | **Resolved** (2026-11-14): service removed entirely | Port closed; no cloud fallback |
 | G5 | `legacy-printer-app` on `0.0.0.0:8000` | Live, unintended | Disable and mask |
 | G6 | Passwordless sudo for `ipsix` | `NOPASSWD:ALL` | Require a password or scope the rule |
 | G7 | Stale UFW rules (53, 8443, 2222) | No listeners | Confirm intent, then remove |
@@ -545,7 +542,8 @@ wireplumber       0.5.13-1ubuntu1.1      # present again; user units active
 | G11 | PipeWire/WirePlumber present despite cleanup | Live | Decide whether to remove again |
 | G12 | Thermal headroom (idle 75–80 °C, one 91 °C reading) | Historical record | Monitor; clean/repaste if needed |
 | G14 | LLM provider for Open WebUI and AnythingLLM | **Resolved** (2026-11-14): remote Ollama `192.168.1.101:11434`, `qwen3.5:9B` | Keep the Mac reachable; no cloud fallback |
-| G15 | Open WebUI signup open (`ENABLE_SIGNUP=true`) | Temporary | Create the first admin, then set `ENABLE_SIGNUP=false` and restart |
+| G15 | Open WebUI signup open (`ENABLE_SIGNUP=true`) | **Resolved** (2026-11-14): admin exists, signup disabled in quadlet and persisted config | — |
+| G19 | Open WebUI settings persisted in `webui.db` override quadlet `Environment=` | By design | Change via the admin UI or the DB, then restart; do not assume the unit file wins |
 | G16 | No real document ingest through either UI | Storage/vector wiring only | Upload one document per app to confirm the RAG path end to end |
 | G17 | No backup of the knowledge services | Directories only | Copy or dump `open-webui`, `anythingllm`, `pgvector`, `syncthing` |
 | G18 | Switching embedders invalidates stored vectors | Design constraint | Plan a full re-ingest if the embedder changes |
@@ -558,7 +556,7 @@ wireplumber       0.5.13-1ubuntu1.1      # present again; user units active
 
 | Date | Change |
 |---|---|
-| 2026-11-14 | Added the `knowledge` network (`10.89.4.0/24`) and four rootless services: `pgvector` (`pgvector/pgvector:pg18-trixie`), `open-webui` (`ghcr.io/open-webui/open-webui:v0.13.3`), `anythingllm` (`mintplexlabs/anythingllm:1.19.0`), and `syncthing` (`syncthing/syncthing:2.1.7`). Documented `/srv/homelab/data/knowledge/source/Books` (receive-only, 205 PDFs / 5,994,476,340 bytes) and the three new `0600` env files. Added vhosts `chat`, `llm`, `sync`; A records `chat`, `llm`, `sync`; UFW rules 10–14 (8080, 3001, 22000 tcp+udp, 21027/udp, LAN-only). Container count is now 16 rootless + 1 rootful. Recorded gaps G14–G18 (no LLM provider, open signup, no real ingest, no backups, embedder switch cost). Same day, wired both front ends to remote Ollama `192.168.1.101:11434` (`qwen3.5:9B`) for generation while keeping embeddings local; G14 is now resolved. |
+| 2026-11-14 | Added the `knowledge` network (`10.89.4.0/24`) and four rootless services: `pgvector` (`pgvector/pgvector:pg18-trixie`), `open-webui` (`ghcr.io/open-webui/open-webui:v0.13.3`), `anythingllm` (`mintplexlabs/anythingllm:1.19.0`), and `syncthing` (`syncthing/syncthing:2.1.7`). Documented `/srv/homelab/data/knowledge/source/Books` (receive-only, 205 PDFs / 5,994,476,340 bytes) and the three new `0600` env files. Added vhosts `chat`, `llm`, `sync`; A records `chat`, `llm`, `sync`; UFW rules 10–14 (8080, 3001, 22000 tcp+udp, 21027/udp, LAN-only). Container count is now 16 rootless + 1 rootful. Recorded gaps G14–G18 (no LLM provider, open signup, no real ingest, no backups, embedder switch cost). Same day, wired both front ends to remote Ollama `192.168.1.101:11434` (`qwen3.5:9B`) for generation while keeping embeddings local; G14 is now resolved. Then fixed a wrong-model report: Open WebUI's persisted `ollama.base_urls` was `["http://host.docker.internal:11434"]`, which resolves to this host (`169.254.1.2`) and listed the local `glm4`/`qwen2.5-coder` models; corrected to the Mac URL (G19). Finally removed the host's own Ollama entirely (unit, binary, user, group, 6.9 GiB of models; port 11434 closed), resolving G4, and set `ENABLE_SIGNUP=false`, resolving G15. |
 | 2026-11-12 | Rewritten from the verified read-only audit. Kernel `7.0.0-43-generic`; rootful Tetragon confirmed active with four policies; host services `ollama`/`code-server`/`legacy-printer-app` documented; SMART attributes recorded; local-DNS and backup gaps stated explicitly. Standing documentation rule adopted (playbook §1.4, Chapter 24). PostgreSQL 18.7, pgAdmin 9.19.0, and Technitium 15.6.2 deployed; local DNS live with split DNS; `*.homelab.test` now served by Technitium. |
 | 2026-11-11 | Initial inventory (kernel `7.0.0-42-generic`); several items marked "reverify". |
 

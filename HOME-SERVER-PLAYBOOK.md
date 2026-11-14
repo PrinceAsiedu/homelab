@@ -228,7 +228,7 @@ No named Podman volumes exist. All persistent state is bind-mounted from `/srv/h
 3. **Authelia is the human authentication boundary**, implemented as forward-auth plus OIDC.
 4. **Zot authenticates machines**, not browsers, using OCI `401` challenges; it must never sit behind forward-auth.
 5. **Tetragon is the kernel enforcement boundary**, rootful by design, with no network interface.
-6. **Host services bypass Caddy and Authelia** (`code-server`, `ollama`, `legacy-printer-app`). This is the largest current architectural inconsistency; see [Chapter 20](#20-security-model-and-known-risks).
+6. **Host services bypass Caddy and Authelia** (`code-server`, `legacy-printer-app`). This is the largest current architectural inconsistency; see [Chapter 20](#20-security-model-and-known-risks). The host's own `ollama` was removed on 2026-11-14 ([17.1](#171-ollama--removed-2026-11-14)).
 
 ---
 
@@ -354,7 +354,7 @@ Read-only audit performed over SSH. Confirmed:
 - four Tetragon policies loaded, including the LSM host-integrity policy;
 - HTTP route matrix and UFW rules as documented in this book;
 - DNS is **not** deployed despite port-53 firewall rules; Technitium data remains from 2026-09-28;
-- `ollama`, `code-server`, and `legacy-printer-app` are active host services;
+- `code-server` and `legacy-printer-app` are active host services (`ollama` was removed on 2026-11-14);
 - PipeWire/WirePlumber packages remain installed and their user units are active again;
 - SMART reports `PASSED` but with a high reallocated-event count and CRC errors;
 - no automated off-host backup exists.
@@ -394,6 +394,9 @@ Read-only audit performed over SSH. Confirmed:
 - Verified CPU-only embedding (384-dim MiniLM) and Chroma on the non-AVX2 host, pgvector connectivity from AnythingLLM, a full reboot with all 17 containers returning healthy, and the three new HTTPS names resolving and redirecting to the Authelia portal.
 - Wired both front ends to the MacBook M4 Ollama at `192.168.1.101:11434` (Ollama `0.40.16`, model `qwen3.5:9B`). Open WebUI uses `OLLAMA_BASE_URL`; AnythingLLM uses `LLM_PROVIDER=ollama` plus `OLLAMA_BASE_PATH`/`OLLAMA_MODEL_PREF`/`OLLAMA_MODEL_TOKEN_LIMIT` in its env file. Embeddings stay local. Verified a real generation through the AnythingLLM provider stack and the effective config in both apps.
 - Not yet done: administrator accounts (operator-created) and a real document upload through either UI.
+- Fixed the wrong-model report: Open WebUI had a persisted `ollama.base_urls = ["http://host.docker.internal:11434"]` in `webui.db`, which resolves to this host (`169.254.1.2`) and listed the host's `glm4`/`qwen2.5-coder` models. Corrected both `ollama.base_urls` and `rag.ollama.base_url` to `http://192.168.1.101:11434`; an authenticated `/api/models` call then returned exactly one model, `qwen3.5:9B`.
+- Removed the host's own Ollama completely — unit, binary, user, group, `~/.ollama`, and 6.9 GiB of models under `/usr/share/ollama`. Port 11434 is now closed on this server, so a stale `host.docker.internal` reference fails loudly instead of silently serving the wrong models. See [17.1](#171-ollama--removed-2026-11-14).
+- Set `ENABLE_SIGNUP=false` in `open-webui.container` now that the administrator account exists; the effective value was already `false` in the persisted config.
 
 ---
 
@@ -514,7 +517,7 @@ Absent by design or cleanup: `docker`, `snapd`, `lxd`, `dkms`, `nvidia-driver-op
 
 ### 5.3 Package policy
 
-- Install from Ubuntu repositories unless a service requires an upstream binary (`ollama`) or a container image.
+- Install from Ubuntu repositories unless a service requires an upstream binary or a container image. (The only historical upstream-binary exception, `ollama`, was removed on 2026-11-14.)
 - Every container image must use an exact, readable version tag. Floating tags (`latest`, `main`, `stable`, `nightly`, `edge`, `dev`, `rolling`, `current`) are rejected by policy.
 - A digest may be added for immutability, but a readable tag must remain.
 - Record the chosen version in this book, the inventory, and the changelog.
@@ -668,7 +671,6 @@ UFW filters host ingress, but it does not stop a process from binding `0.0.0.0`.
 
 - `sshd` on `0.0.0.0:22` (restricted by UFW);
 - Caddy on `*:80` and `*:443` (restricted by UFW);
-- `ollama` on `*:11434` (restricted by UFW today, but bound to all interfaces);
 - `legacy-printer-app` on `0.0.0.0:8000` and `[::]:8000`;
 - `code-server` on `192.168.1.102:8445`;
 - `systemd-resolved` on `127.0.0.53:53` and `127.0.0.54:53`.
@@ -1183,7 +1185,6 @@ Do not expose SSH or Caddy directly to the public Internet because Tailscale exi
 | 9091 | TCP | `127.0.0.1` | `rootlessport` (Authelia) | loopback only |
 | 8000 | TCP | `0.0.0.0`, `[::]` | `legacy-printer-app` | unintended exposure |
 | 8445 | TCP | `192.168.1.102` | `code-server` | tokenless web IDE |
-| 11434 | TCP | `*` | `ollama` | API bound to all interfaces |
 | 41641 | UDP | `0.0.0.0`, `[::]` | `tailscaled` | Tailscale |
 | 323 | UDP | loopback | `chronyd` | time sync |
 
@@ -4111,58 +4112,33 @@ sudo update-grub
 
 Three services run on the host **outside** Podman and outside the `*.homelab.test` reverse-proxy design. None is documented in the original build plan, and all three are reachable on the LAN. They are recorded here because they are live, they consume resources, and two of them widen the attack surface.
 
-### 17.1 Ollama
+### 17.1 Ollama — removed 2026-11-14
 
-Ollama is a local LLM runtime. It was installed directly (not through `apt`; the package database reports it as `absent`) and kept.
+**This service no longer exists on the host.** It was a locally installed CPU-only LLM runtime (`0.31.1`, `glm4:latest` and `qwen2.5-coder:3b`, bound to `0.0.0.0:11434`). It was removed when the knowledge stack moved to the MacBook M4's Ollama, for two reasons:
 
-| Item | Value |
+1. The architecture decision is that **inference runs off-box**; a second runtime on this host contradicted it.
+2. It was a silent trap. Open WebUI's persisted default `ollama.base_urls` was `["http://host.docker.internal:11434"]`, which resolves to the host (`169.254.1.2`) inside rootless Podman. The UI therefore listed this server's `glm4`/`qwen2.5-coder` models while the environment pointed at the Mac. With the service gone, a stale reference now fails loudly instead of serving the wrong models.
+
+What was removed:
+
+| Item | Path / name |
 |---|---|
-| Version | `0.31.1` |
-| Unit | `/etc/systemd/system/ollama.service` (system) |
-| User | `ollama` |
-| Bind | `0.0.0.0:11434` (all interfaces) |
-| Backend | CPU (`CUDA_VISIBLE_DEVICES=-1`, `OLLAMA_LLM_LIBRARY=cpu`) |
-| Models | `glm4:latest`, `qwen2.5-coder:3b` |
-| UFW | port 11434 is **not** in the UFW allow list |
+| Binary | `/usr/local/bin/ollama` |
+| System unit | `/etc/systemd/system/ollama.service` (disabled, deleted, `daemon-reload`) |
+| Models | `/usr/share/ollama` (6.9 GiB) |
+| CLI cache | `~/.ollama` (4.5 MiB) |
+| User and group | `ollama` |
 
-Unit:
-
-```ini
-# /etc/systemd/system/ollama.service
-[Unit]
-Description=Ollama Service
-After=network-online.target
-
-[Service]
-ExecStart=/usr/local/bin/ollama serve
-User=ollama
-Group=ollama
-Restart=always
-RestartSec=3
-Environment="PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/snap/bin"
-Environment="CUDA_VISIBLE_DEVICES=-1"
-Environment="OLLAMA_LLM_LIBRARY=cpu"
-Environment="OLLAMA_HOST=0.0.0.0"
-
-[Install]
-WantedBy=default.target
-```
-
-Notes and risks:
-
-- **`OLLAMA_HOST=0.0.0.0`** binds the API to every interface. UFW has no rule for 11434, so the default-deny policy blocks it from the LAN, but it is reachable from any process on the host and from the tailnet if the tailnet policy permits. Binding to `127.0.0.1` would be safer if only local tools use it.
-- **CPU-only.** The GPU was removed ([Chapter 16](#16-boot-integrity-and-kernel-recovery)); inference is slow and pins CPU during a request.
-- **`glm4:latest` is a floating model tag.** The image-pinning policy applies to container images, not model files, so this does not trip `check-pins.sh`. It is nonetheless a floating reference: a re-pull could change the model.
-- Models consume several GiB under `/usr/share/ollama` (or the ollama user's home) on the same failing HDD.
-
-Inspect:
+Verify the removal:
 
 ```bash
-systemctl status ollama.service --no-pager
-ollama list
-ollama ps
-curl -s http://127.0.0.1:11434/api/tags | head -c 200
+command -v ollama || echo "binary: removed"
+systemctl cat ollama.service 2>/dev/null || echo "unit: gone"
+getent passwd ollama || echo "user: gone"
+ss -ltn | grep 11434 || echo "port 11434: closed"
 ```
+
+Reinstalling would mean re-running the upstream install script and re-pulling models. Do not do that while the knowledge stack is configured for remote Ollama; see [25.6](#256-model-provider-remote-ollama).
 
 ### 17.2 code-server (VS Code Web)
 
@@ -4269,12 +4245,13 @@ If CUPS is ever reinstalled, this decision should be revisited.
 8443/tcp   ALLOW IN   192.168.1.0/24     no listener (dormant)
 8445/tcp   ALLOW IN   192.168.1.0/24     code-server
 8000/tcp   ALLOW IN   192.168.1.0/24     legacy-printer-app
-11434/tcp  not allowed                    ollama (bound 0.0.0.0, blocked by default-deny)
 ```
 
 ### 17.5 What the original documentation said
 
 The build plan and earlier cleanup notes treated these as either pre-existing or incidental. The session history shows explicit decisions to **keep** `ollama` and `code-server` ("user installed it; keep", "useful for editing"). `legacy-printer-app` was never a deliberate decision; it appeared as a side effect of the CUPS purge and was left running. This chapter records them as **live, currently-unmanaged** services so they are not mistaken for part of the designed platform.
+
+That position changed on 2026-11-14: `ollama` was removed outright ([17.1](#171-ollama--removed-2026-11-14)) once inference moved to the MacBook M4, and `code-server` and `legacy-printer-app` remain the only unmanaged host listeners.
 
 ---
 
@@ -4745,7 +4722,7 @@ Host ports 80/443  ->  Caddy (rootless container)
         |             protected vhosts
         v
 Other host listeners (bypass Caddy): code-server :8445, legacy-printer-app :8000,
-ollama :11434, sshd :22, Forgejo SSH 2222 (rule only)
+sshd :22, Forgejo SSH 2222 (rule only)
         |
         v
 Rootless Podman user namespace (uid 1000 -> 100000:65536)
@@ -4757,7 +4734,7 @@ Host kernel
 
 Two boundaries are weak:
 
-- **Anything that bypasses Caddy is outside the Authelia boundary.** `code-server`, `legacy-printer-app`, and `ollama` are direct host listeners. UFW is the only control in front of them.
+- **Anything that bypasses Caddy is outside the Authelia boundary.** `code-server` and `legacy-printer-app` are direct host listeners. UFW is the only control in front of them.
 - **The rootless user namespace is shared by every application container.** All nine run as `ipsix`. They are on separated networks (`proxy`, `ci`, `internal`), but a container escape lands in the same user namespace as the others.
 
 ### 20.3 Authentication and authorization
@@ -4773,7 +4750,6 @@ Two boundaries are weak:
 | `registry.homelab.test` | Zot own 401 + htpasswd + OIDC | Moderate — **not** behind forward-auth by design |
 | `code-server :8445` | **None** (`--without-connection-token`) | **None** |
 | `legacy-printer-app :8000` | Its own minimal web auth | Weak |
-| `ollama :11434` | **None** | None, but blocked by UFW |
 | SSH :22 | Public key only | Strong |
 
 The Zot carve-out is intentional: Docker/OCI clients send a `401` challenge and then authenticate; forward-auth in front of `/v2/` breaks the registry protocol. This is why `registry.homelab.test/v2/` must return `401` unauthenticated. It is verified to do so.
@@ -4838,7 +4814,6 @@ UFW filters host ingress, but a process binding `0.0.0.0` is reachable from any 
 ```text
 sshd              0.0.0.0:22        restricted by UFW
 Caddy             *:80, *:443       restricted by UFW
-ollama            *:11434           bound to all interfaces; no UFW rule
 legacy-printer-app 0.0.0.0:8000     allowed from LAN
 code-server       192.168.1.102:8445 allowed from LAN; no auth
 Technitium        192.168.1.102:53  DNS service; admin UI on loopback + Caddy
@@ -4866,7 +4841,7 @@ The gate is a *demonstration* for the demo application; the homelab's own servic
 | R1 | Failing disk, no off-host backup | **Critical** | SMART marginal; no backup timer or destination | Off-host, tested backup immediately |
 | R2 | `code-server` unauthenticated on the LAN | **High** | `--without-connection-token`, full IDE as `ipsix` | Disable, or bind loopback, or token, or behind Authelia |
 | R3 | Passwordless sudo for `ipsix` | **High** | `NOPASSWD:ALL` | Require password or scope NOPASSWD |
-| R4 | `ollama` bound to `0.0.0.0:11434` | Medium | No UFW rule, reachable from host/tailnet | Bind `127.0.0.1` |
+| R4 | `ollama` bound to `0.0.0.0:11434` | **Resolved** (2026-11-14) | Service removed entirely; port closed | — |
 | R5 | `legacy-printer-app` on `0.0.0.0:8000` | Medium | Allowed from LAN, no purpose | Disable, mask, remove rule |
 | R6 | Zot not behind forward-auth | Low (by design) | `/v2/` returns 401 | Keep; do not add forward-auth |
 | R7 | Stale UFW rules (53, 8443, 2222) | Low | No listeners | Confirm intent, then remove |
@@ -4993,9 +4968,11 @@ The `20-enforce-host-integrity` LSM policy was originally gated behind `lsm=...,
 
 The GPU is a GeForce GT 540M (Fermi), unused on a headless server. Its DKMS module failed to build against kernel 7.0.0 and broke the kernel install. Purging NVIDIA removed the component that broke the machine and eliminated a whole class of kernel-update failures. The cost — no GPU — is not a cost on this host.
 
-### 21.11 Ollama and code-server kept
+### 21.11 Ollama removed; code-server kept
 
-Both were installed outside `apt` and were kept because the session history records an explicit decision to keep them ("user installed it; keep", "useful for editing"). They are documented as **live but unmanaged** in [Chapter 17](#17-auxiliary-and-undocumented-host-services). `code-server` being unauthenticated is flagged as the single largest exposure.
+`ollama` was installed outside `apt` and had been kept because the session history records an explicit decision to keep it. On 2026-11-14 it was removed completely — binary, unit, user, group, and 6.9 GiB of models — once inference moved to the MacBook M4's Ollama. The removal also eliminated a silent misconfiguration trap: Open WebUI's persisted `host.docker.internal:11434` default resolved to this host and listed the wrong models. See [17.1](#171-ollama--removed-2026-11-14).
+
+`code-server` remains installed and unmanaged. Being unauthenticated is flagged as the single largest exposure.
 
 ### 21.12 Local DNS designed but not deployed
 
@@ -5353,9 +5330,8 @@ This chapter consolidates the failure modes documented across the build and the 
 | Symptom | Cause | Fix |
 |---|---|---|
 | `code-server` reachable with no login | `--without-connection-token` | Disable, bind loopback, add a token, or proxy behind Authelia |
-| `ollama` reachable from unexpected hosts | `OLLAMA_HOST=0.0.0.0` | Bind `127.0.0.1` |
 | `legacy-printer-app` listening with no purpose | Installed as a CUPS-removal dependency | `systemctl disable --now` then `mask` |
-| Ollama inference very slow | CPU-only, no GPU | Expected; the GPU was removed |
+| `ollama` still listening on `:11434` | Removal was incomplete (unit or binary left behind) | `systemctl disable --now ollama.service`; delete the unit and `/usr/local/bin/ollama`; `daemon-reload` |
 
 ### 23.11 Knowledge, sync, and AI front ends
 
@@ -5369,6 +5345,8 @@ This chapter consolidates the failure modes documented across the build and the 
 | `sync.homelab.test` returns `502` | Caddy cannot reach `syncthing:8384` | `podman exec caddy wget -qO- http://syncthing:8384/`; verify the `proxy` network |
 | Syncthing GUI rejects the proxied Host header | Host check failed | The vhost must forward `Host: sync.homelab.test`; verify with `curl -H 'Host: sync.homelab.test'` inside Caddy |
 | Chat has no model | No provider configured or the Mac is offline | Check `curl http://192.168.1.101:11434/api/tags`; verify `OLLAMA_BASE_URL` (Open WebUI) and `LLM_PROVIDER`/`OLLAMA_BASE_PATH` (AnythingLLM) |
+| Open WebUI lists the wrong models | A persisted value in `webui.db` (`config` table, `ollama.base_urls`) overrides the env default — env vars are only defaults | Stop the unit, set `ollama.base_urls` to `["http://192.168.1.101:11434"]`, start; or change it in Admin → Settings → Connections |
+| Open WebUI silently reaches this host instead of the Mac | `host.docker.internal` resolves to `169.254.1.2` (the host) inside rootless Podman | Use the explicit LAN URL; the host's own Ollama was removed on 2026-11-14 |
 | Chat replies are empty | Thinking model consumed a tiny `num_predict` budget | Raise the token limit; `qwen3.5:9B` reasons before answering |
 | `chat`/`llm`/`sync` do not resolve | Missing Technitium A records | Add them to the `homelab.test` zone |
 
@@ -5569,8 +5547,32 @@ To add another peer: add the device on both sides, share folder `books`, and kee
 - Vector store is Chroma at `/app/backend/data/vector_db`.
 - `ENABLE_OLLAMA_API=true` and `OLLAMA_BASE_URL=http://192.168.1.101:11434` point chat at the MacBook's Ollama. Embeddings stay local (see 25.6).
 - `ENABLE_OPENAI_API=false`; telemetry disabled.
-- `ENABLE_SIGNUP=true` and `DEFAULT_USER_ROLE=pending` are temporary until the first administrator account exists. After that, set `ENABLE_SIGNUP=false` and restart.
+- `ENABLE_SIGNUP=false`. The first administrator account exists, so self-registration is closed; `DEFAULT_USER_ROLE=pending` remains as a fallback if signup is ever re-opened.
 - Accounts are created in the web UI by the operator. No password is set or recorded by automation.
+
+**Settings persist in SQLite, not in the environment.** Open WebUI writes every setting to the `config` table of `webui.db` and loads it at startup; the `Environment=` values are only defaults for keys that do not exist yet. A value changed in Admin → Settings stays changed across restarts even if the quadlet says otherwise. This is what caused the wrong-model incident: the persisted `ollama.base_urls` was `["http://host.docker.internal:11434"]` (which resolves to `169.254.1.2`, this host), overriding `OLLAMA_BASE_URL`. When env and UI disagree, the DB wins.
+
+Inspect or correct persisted settings:
+
+```bash
+# stop the unit first so the running app cannot rewrite the row
+systemctl --user stop open-webui.service
+python3 - <<'PY'
+import sqlite3
+p = "/srv/homelab/data/open-webui/data/webui.db"
+c = sqlite3.connect(p)
+c.execute("update config set value=? where key=?",
+          ('["http://192.168.1.101:11434"]', "ollama.base_urls"))
+c.execute("update config set value=? where key=?",
+          ('"http://192.168.1.101:11434"', "rag.ollama.base_url"))
+c.commit()
+for k, v in c.execute("select key,value from config where key like '%ollama%'"):
+    print(k, "=", v)
+PY
+systemctl --user start open-webui.service
+```
+
+The equivalent UI path is Admin → Settings → Connections → Ollama Base URL. Either way, restart afterwards and confirm only `qwen3.5:9B` is listed.
 
 `RAG_EMBEDDING_ENGINE` accepts only `''`, `ollama`, `openai`, `azure_openai`. A value of `sentence-transformers` raises `ValueError: Unknown embedding engine` at startup and the container crash-loops; the bad value can also persist in SQLite, in which case the data directory must be cleared if it was stored.
 
@@ -5677,7 +5679,7 @@ Adding documents: upload them through the Open WebUI or AnythingLLM UI into the 
 
 1. **Chat depends on the MacBook.** If `192.168.1.101:11434` is unreachable, generation fails. Embeddings, document storage, and sync stay local and keep working.
 2. **Switching embedders re-embeds everything.** Moving from the local MiniLM embedder to an Ollama embedding model (e.g. after `ollama pull nomic-embed-text`) invalidates existing vectors; plan a full re-ingest.
-3. **Open WebUI signup is still enabled** until the first administrator account is created.
+3. **Settings live in SQLite, not the quadlet.** Changing an `Environment=` value does not override a setting the admin UI has already persisted in `webui.db`. Change it in the UI (or the DB) and restart; see [25.4](#254-open-webui).
 4. **Chroma is smoke-tested, not load-tested.** A real document upload through the UI is still the acceptance test.
 5. **No automated backups.** The directories above are copy targets for a manual stop-copy-start or database dump.
 6. **Single failing HDD.** See [Chapter 20](#20-security-model-and-known-risks).
@@ -5768,7 +5770,6 @@ echo "===== guards ====="
 | 53 | UDP/TCP | `127.0.0.53`, `127.0.0.54` | `systemd-resolved` | rule present, no `192.168.1.102` listener | dormant |
 | 8000 | TCP | `0.0.0.0`, `[::]` | `legacy-printer-app` | LAN | unintended |
 | 8445 | TCP | `192.168.1.102` | `code-server` | LAN | **no auth** |
-| 11434 | TCP | `*` | `ollama` | **no rule** | bound all interfaces |
 | 9091 | TCP | `127.0.0.1` | Authelia (rootlessport) | loopback only | behind Caddy |
 | 41641 | UDP | `0.0.0.0`, `[::]` | `tailscaled` | — | Tailscale |
 | 34880/64742 | TCP | `tailscale0` | `tailscaled` | — | Tailscale |
@@ -5866,7 +5867,6 @@ echo "===== guards ====="
 **System units and drop-ins:**
 
 ```text
-/etc/systemd/system/ollama.service                ollama (auxiliary)
 /etc/systemd/system/code-server.service           code-server (auxiliary)
 /usr/lib/systemd/system/legacy-printer-app.service (vendor, unintended)
 /home/ipsix/.config/systemd/user/forgejo.service.d/10-ca-trust.conf

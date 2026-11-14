@@ -49,12 +49,22 @@ Deployed a private document library and two local-first AI front ends. All four 
 
 Ollama is now provisioned on the MacBook M4 at `192.168.1.101:11434` (version `0.40.16`, model `qwen3.5:9B`). Both front ends were pointed at it; embeddings stay local.
 
-- **Open WebUI:** added `ENABLE_OLLAMA_API=true` and `OLLAMA_BASE_URL=http://192.168.1.101:11434` to `open-webui.container`, then `daemon-reload` and restart. There was no persisted `data/config.json`, so the env values applied directly; the effective config reports `OLLAMA_BASE_URLS=['http://192.168.1.101:11434']`.
+- **Open WebUI:** added `ENABLE_OLLAMA_API=true` and `OLLAMA_BASE_URL=http://192.168.1.101:11434` to `open-webui.container`, then `daemon-reload` and restart. There was no persisted `data/config.json`, so the env values appeared to apply directly; the effective config reported `OLLAMA_BASE_URLS=['http://192.168.1.101:11434']`. **Superseded:** the absence of `config.json` was misleading — Open WebUI persists settings in the `config` table of `webui.db`, which still held `host.docker.internal`. See "Wrong models fixed; host Ollama removed" below.
 - **AnythingLLM:** appended `LLM_PROVIDER=ollama`, `OLLAMA_BASE_PATH=http://192.168.1.101:11434`, `OLLAMA_MODEL_PREF=qwen3.5:9B`, and `OLLAMA_MODEL_TOKEN_LIMIT=8192` to `anythingllm.env` (kept `0600`; prior copy at `/srv/homelab/backups/anythingllm/anythingllm.env.bak.20261114-042703`), then restarted. AnythingLLM resolves the provider from `process.env.LLM_PROVIDER`, so no UI step was needed.
 - **Embeddings deliberately remain local:** in-container MiniLM in Open WebUI and `NativeEmbedder` (`Xenova/all-MiniLM-L6-v2`) in AnythingLLM. The Mac has no Ollama embedding model, and local embeddings keep ingest and retrieval working when the laptop is asleep. Only generation depends on the Mac.
 - **Verified:** the endpoint is reachable from the host and from both containers; Open WebUI loads the URL into `OLLAMA_BASE_URLS`; AnythingLLM's own `getLLMProvider({})` returns `OllamaAILLM` with base `http://192.168.1.101:11434` and model `qwen3.5:9B`; and a real generation through the provider stack returned `4` for `2+2`. Both containers remain healthy and the LAN ports still return `200`.
 - `qwen3.5:9B` is a thinking model. An initial probe with `num_predict: 8` returned an empty `response` because the whole budget went to the reasoning block; 256 tokens returned both `thinking` and the answer. This is a token-budget effect, not a failure.
 - Still open: operator-created admin accounts, a real document upload through either UI, and backups of the four new data directories.
+
+### Wrong models fixed; host Ollama removed
+
+- **Symptom:** after the Open WebUI admin account was created, the model list showed `glm4:latest` and `qwen2.5-coder:3b` instead of the Mac's `qwen3.5:9B`.
+- **Cause:** the `config` table in `webui.db` held `ollama.base_urls = ["http://host.docker.internal:11434"]`. Inside rootless Podman that resolves to `169.254.1.2`, the host, where the server's own Ollama was listening. `Environment=` values are only defaults for keys that have not been persisted, so the DB won.
+- **Fix:** stopped the unit, backed up the database to `/srv/homelab/backups/open-webui/webui.db.bak.20261114-111204` (`0600`), set `ollama.base_urls` and `rag.ollama.base_url` to `http://192.168.1.101:11434`, and restarted. Verified with a temporary API key (`auth.enable_api_keys` briefly enabled, key deleted and the flag restored to `false`): `/api/models` returned exactly one entry, `qwen3.5:9B`, `owned_by: ollama`.
+- **Host Ollama removed entirely** (operator decision): `systemctl disable --now ollama.service`, deleted the unit and `/usr/local/bin/ollama`, removed `/usr/share/ollama` (6.9 GiB of models) and `~/.ollama` (4.5 MiB), then removed the `ollama` user and group. Port 11434 is closed on this server. A stale `host.docker.internal` reference now fails loudly instead of silently using the wrong runtime.
+- **Signup closed:** `ENABLE_SIGNUP=false` in `open-webui.container`; the persisted `ui.enable_signup` was already `false`. Effective value confirmed via `/api/config`.
+- **Verified afterwards:** all four knowledge containers healthy; remote Ollama `0.40.16`; AnythingLLM generation returned `OK` through `OllamaAILLM http://192.168.1.101:11434 qwen3.5:9B`; 0 failed user or system units.
+- Still open: a real document upload through each UI, and backups of the four data directories.
 
 ---
 
@@ -67,7 +77,7 @@ Read-only audit and documentation consolidation. **No change was made to the run
 - Confirmed nine rootless containers (`caddy`, `authelia`, `forgejo`, `woodpecker-server`, `woodpecker-agent`, `zot`, `netdata`, `openobserve`, `alloy`) and one rootful container (`tetragon`), all active with `RestartCount=0`.
 - Confirmed all four Tetragon policies are loaded, including the LSM policy `20-enforce-host-integrity` (`PROCESS_LSM`), and that `check-pins.sh` passes **45/45 rootless + 5/5 rootful**.
 - Confirmed `check-boot.sh` passes with 0 warnings, `dpkg --audit` is clean, and there are **0 failed system or user units** (1,309 packages installed).
-- Confirmed three **live but previously undocumented** host services: `ollama` (0.31.1, `0.0.0.0:11434`), `code-server` (1.145.3, `192.168.1.102:8445`, **no authentication**), and `legacy-printer-app` (1.0, `0.0.0.0:8000`).
+- Confirmed three **live but previously undocumented** host services: `ollama` (0.31.1, `0.0.0.0:11434`), `code-server` (1.145.3, `192.168.1.102:8445`, **no authentication**), and `legacy-printer-app` (1.0, `0.0.0.0:8000`). **Superseded 2026-11-14:** `ollama` has since been removed completely.
 - Confirmed the PipeWire/WirePlumber packages are installed and their user units active, which contradicts the 2026-11-11 cleanup narrative; documented as a live discrepancy.
 - Confirmed local DNS is **not deployed**: Technitium data remains, but there is no container, unit, or listener on `192.168.1.102:53`; the UFW port-53 rules are dormant.
 - Recorded the SMART findings for `/dev/sda` (health PASSED but marginal: `Load_Cycle_Count` 763,318, `Reallocated_Event_Count` 22,485, `UDMA_CRC_Error_Count` 1,058, `Reported_Uncorrect` 41, ~24,940 power-on hours).

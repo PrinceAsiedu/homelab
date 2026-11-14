@@ -66,6 +66,17 @@ Ollama is now provisioned on the MacBook M4 at `192.168.1.101:11434` (version `0
 - **Verified afterwards:** all four knowledge containers healthy; remote Ollama `0.40.16`; AnythingLLM generation returned `OK` through `OllamaAILLM http://192.168.1.101:11434 qwen3.5:9B`; 0 failed user or system units.
 - Still open: a real document upload through each UI, and backups of the four data directories.
 
+### AnythingLLM removed; Open WebUI optimized
+
+Operator decision: keep a single AI front end. AnythingLLM and its dedicated pgvector container were removed completely.
+
+- **Removed:** containers `anythingllm` and `pgvector`; quadlets `anythingllm.container`, `pgvector.container`, `knowledge.network`; images (3.5 GB + 492 MB); `knowledge` network; `/srv/homelab/data/anythingllm` and `/srv/homelab/data/pgvector`; Caddy vhost `llm.homelab.test`; Technitium A record `llm.homelab.test`; UFW rule 11 (`3001/tcp`). No documents had been ingested, so nothing was lost. Container count is now 14 rootless + 1 rootful.
+- **Root-cause documented:** AnythingLLM's 401s were caused by Authelia rejecting client `Authorization` headers it could not parse (`failed to parse content of Authorization header: invalid scheme: the scheme is missing`). `forward_auth { header_up -Authorization }` validates but is silently dropped by this Caddy version; a working fix needs a `route` block that saves, deletes, and restores the header. Also: never `install`/`mv` over a single-file bind mount (inode replacement); write in place and restart the container.
+- **Open WebUI tuned (2026-11-14):** settings live in the `config` table of `webui.db` (backed up to `/srv/homelab/backups/open-webui/webui.db.bak.*`, mode `0600` before editing). `rag.embedding_batch_size` 1→32, `rag.chunk_size` 1024→1500, `rag.chunk_overlap` 100→200, `rag.top_k` 10→8, `rag.enable_hybrid_search` false→true, `task.tags.enable`/`task.follow_up.enable` true→false, `ui.enable_community_sharing` true→false, `ui.default_models` → `["qwen3.5:9B"]`, `models.default_params` → num_ctx=16384, temperature=0.6, top_p=0.95, top_k=20, repeat_penalty=1.05, num_predict=4096 plus a 736-char system prompt (stored as `params.system`).
+- **Delivery:** Caddy `encode zstd gzip` added on `chat.homelab.test` (frontend bundle ~250 MB on disk).
+- **Embeddings stay local** (MiniLM, 384-dim) so RAG works when the Mac is asleep; only generation depends on `192.168.1.101:11434`.
+- **Still open:** a real document upload through Open WebUI, end-to-end latency benchmark (Mac was offline during the change), and backups of `open-webui` and `syncthing` data.
+
 ---
 
 ## 2026-11-12

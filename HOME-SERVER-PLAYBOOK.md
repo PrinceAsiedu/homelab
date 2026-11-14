@@ -149,7 +149,6 @@ LAN 192.168.1.0/24                     Tailscale tailnet
         +-- db.homelab.test       -> pgAdmin :80 (forward-auth, pgAdmin login behind it)
         +-- dns.homelab.test      -> Technitium :5380 (forward-auth, Technitium login behind it)
         +-- chat.homelab.test     -> Open WebUI :8080 (forward-auth)
-        +-- llm.homelab.test      -> AnythingLLM :3001 (forward-auth)
         +-- sync.homelab.test     -> Syncthing :8384 (forward-auth)
 
    Laptop silk-dome 192.168.1.104
@@ -158,7 +157,7 @@ LAN 192.168.1.0/24                     Tailscale tailnet
              /srv/homelab/data/knowledge/source/Books
 
    MacBook M4 192.168.1.101
-        +-- Ollama :11434 (qwen3.5:9B) <--- Open WebUI + AnythingLLM
+        +-- Ollama :11434 (qwen3.5:9B) <--- Open WebUI
              generation only; embeddings stay on the server
 
    DNS :53 on 192.168.1.102 is served by the Technitium container
@@ -176,7 +175,7 @@ LAN 192.168.1.0/24                     Tailscale tailnet
 
 ### 2.3 Container inventory
 
-Sixteen rootless containers run under `ipsix`; one rootful container runs as a deliberate security exception.
+Fourteen rootless containers run under `ipsix`; one rootful container runs as a deliberate security exception.
 
 | Container | Image pin | Networks | Host exposure | Current state |
 |---|---|---|---|---|
@@ -192,9 +191,7 @@ Sixteen rootless containers run under `ipsix`; one rootful container runs as a d
 | `pgadmin` | `docker.io/dpage/pgadmin4:9.19.0` | `proxy`, `data` | none published (behind Caddy) | Up |
 | `postgres` | `docker.io/library/postgres:18.7-trixie` | `data` | none published | Up, healthy |
 | `technitium` | `docker.io/technitium/dns-server:15.6.2` | `proxy` | `192.168.1.102:53` (tcp+udp), `127.0.0.1:5380` | Up, healthy |
-| `pgvector` | `docker.io/pgvector/pgvector:pg18-trixie` | `knowledge` | none published | Up, healthy |
 | `open-webui` | `ghcr.io/open-webui/open-webui:v0.13.3` | `proxy` | `192.168.1.102:8080` | Up, healthy |
-| `anythingllm` | `docker.io/mintplexlabs/anythingllm:1.19.0` | `proxy`, `knowledge` | `192.168.1.102:3001` | Up, healthy |
 | `syncthing` | `docker.io/syncthing/syncthing:2.1.7` | `proxy` | `127.0.0.1:8384`, `192.168.1.102:22000` (tcp+udp), `192.168.1.102:21027/udp` | Up, healthy |
 | `tetragon` | `quay.io/cilium/tetragon:v1.8.0` | `none` | none; unix socket only | Up (rootful) |
 
@@ -214,8 +211,6 @@ No named Podman volumes exist. All persistent state is bind-mounted from `/srv/h
 | Alloy | Caddy log directory, Tetragon log directory, OpenObserve |
 | OpenObserve | `proxy`, `/srv/homelab/data/openobserve` |
 | Netdata | `proxy`, host `/proc`, `/sys`, `/` read-only |
-| pgvector | `knowledge`, `/srv/homelab/data/pgvector` |
-| AnythingLLM | `proxy` + `knowledge`, pgvector, remote Ollama `192.168.1.101:11434`, `/srv/homelab/data/anythingllm` |
 | Open WebUI | `proxy`, local embedding model, remote Ollama `192.168.1.101:11434`, `/srv/homelab/data/open-webui` |
 | Syncthing | `proxy`, `/srv/homelab/data/syncthing`, `/srv/homelab/data/knowledge/source/Books` |
 | Tetragon | host kernel BTF, securityfs, policy directory, log directory |
@@ -394,6 +389,8 @@ Read-only audit performed over SSH. Confirmed:
 - Verified CPU-only embedding (384-dim MiniLM) and Chroma on the non-AVX2 host, pgvector connectivity from AnythingLLM, a full reboot with all 17 containers returning healthy, and the three new HTTPS names resolving and redirecting to the Authelia portal.
 - Wired both front ends to the MacBook M4 Ollama at `192.168.1.101:11434` (Ollama `0.40.16`, model `qwen3.5:9B`). Open WebUI uses `OLLAMA_BASE_URL`; AnythingLLM uses `LLM_PROVIDER=ollama` plus `OLLAMA_BASE_PATH`/`OLLAMA_MODEL_PREF`/`OLLAMA_MODEL_TOKEN_LIMIT` in its env file. Embeddings stay local. Verified a real generation through the AnythingLLM provider stack and the effective config in both apps.
 - Not yet done: administrator accounts (operator-created) and a real document upload through either UI.
+
+**Superseded 2026-11-14 (same day):** AnythingLLM and pgvector were removed entirely; see [25.5](#255-anythingllm-removal-record). Open WebUI was then tuned for speed (system prompt, model params, RAG, delivery); see [25.4](#254-open-webui). The `llm` vhost, `3001` UFW rule, and `llm.homelab.test` DNS record are gone.
 - Fixed the wrong-model report: Open WebUI had a persisted `ollama.base_urls = ["http://host.docker.internal:11434"]` in `webui.db`, which resolves to this host (`169.254.1.2`) and listed the host's `glm4`/`qwen2.5-coder` models. Corrected both `ollama.base_urls` and `rag.ollama.base_url` to `http://192.168.1.101:11434`; an authenticated `/api/models` call then returned exactly one model, `qwen3.5:9B`.
 - Removed the host's own Ollama completely — unit, binary, user, group, `~/.ollama`, and 6.9 GiB of models under `/usr/share/ollama`. Port 11434 is now closed on this server, so a stale `host.docker.internal` reference fails loudly instead of silently serving the wrong models. See [17.1](#171-ollama--removed-2026-11-14).
 - Set `ENABLE_SIGNUP=false` in `open-webui.container` now that the administrator account exists; the effective value was already `false` in the persisted config.
@@ -887,11 +884,11 @@ Notes:
 
 | Network | Subnet | Gateway | Members | Purpose |
 |---|---|---|---|---|
-| `proxy` | `10.89.0.0/24` | `10.89.0.1` | Caddy, Authelia, Forgejo, Woodpecker server, Zot, Netdata, OpenObserve, Alloy, pgAdmin, Technitium, Open WebUI, AnythingLLM, Syncthing | HTTP ingress path |
+| `proxy` | `10.89.0.0/24` | `10.89.0.1` | Caddy, Authelia, Forgejo, Woodpecker server, Zot, Netdata, OpenObserve, Alloy, pgAdmin, Technitium, Open WebUI, Syncthing | HTTP ingress path |
 | `ci` | `10.89.2.0/24` | `10.89.2.1` | Woodpecker server, Woodpecker agent, CI step containers | Build traffic |
 | `internal` | `10.89.1.0/24` | `10.89.1.1` | Forgejo | Reserved for backend-only traffic |
 | `data` | `10.89.3.0/24` | `10.89.3.1` | PostgreSQL, pgAdmin | Database traffic, off the `proxy` network |
-| `knowledge` | `10.89.4.0/24` | `10.89.4.1` | pgvector, AnythingLLM | Vector traffic, off the `proxy` network |
+*(The `knowledge` network, `10.89.4.0/24`, was removed on 2026-11-14 together with AnythingLLM and pgvector.)*
 | `podman` | `10.88.0.0/16` | `10.88.0.1` | default bridge; no service depends on it | Podman default |
 
 Creation commands (historical; the networks already exist and must not be recreated):
@@ -1225,7 +1222,7 @@ Caddy is rootless, version `2.11.9`, and mounts its configuration read-only from
 | `db.homelab.test` | `pgadmin:80` | Authelia forward-auth, then pgAdmin login | `302` to portal |
 | `dns.homelab.test` | `technitium:5380` | Authelia forward-auth, then Technitium login | `302` to portal |
 | `chat.homelab.test` | `open-webui:8080` | Authelia forward-auth | `302` to portal |
-| `llm.homelab.test` | `anythingllm:3001` | Authelia forward-auth | `302` to portal |
+*(removed with AnythingLLM: `llm.homelab.test` / `3001`)*
 | `sync.homelab.test` | `syncthing:8384` | Authelia forward-auth | `302` to portal |
 
 `registry.homelab.test/v2/` returns `401` without credentials, which is the correct OCI challenge, not an error.
@@ -4521,9 +4518,9 @@ Everything under `/srv/homelab/data/` is state. The Quadlet files describe *how*
 | `/srv/homelab/data/technitium/dns` | Technitium zones, settings, cache | DNS service down; restore from backup or recreate |
 | `/srv/homelab/data/postgres/data` | PostgreSQL cluster (`homelab` database) | All database contents lost |
 | `/srv/homelab/data/pgadmin/data` | pgAdmin state and saved servers | Reconfigure; low value |
-| `/srv/homelab/data/pgvector/data` | AnythingLLM vector store (PostgreSQL 18 + `vector`) | Re-embed all documents |
+| `/srv/homelab/data/pgvector/data` | (removed 2026-11-14 with AnythingLLM) | - |
 | `/srv/homelab/data/open-webui` | Open WebUI SQLite, uploads, Chroma, `webui.env` | Accounts, chats, and knowledge bases lost |
-| `/srv/homelab/data/anythingllm` | AnythingLLM SQLite, uploads, `anythingllm.env` | Workspaces and settings lost |
+| `/srv/homelab/data/anythingllm` | (removed 2026-11-14 with AnythingLLM) | - |
 | `/srv/homelab/data/syncthing/config` | Syncthing identity, config, index | Re-pair the laptop; rescan |
 | `/srv/homelab/data/knowledge/source/Books` | Synced PDF/Markdown library (receive only) | Re-sync from the laptop |
 
@@ -4818,9 +4815,9 @@ legacy-printer-app 0.0.0.0:8000     allowed from LAN
 code-server       192.168.1.102:8445 allowed from LAN; no auth
 Technitium        192.168.1.102:53  DNS service; admin UI on loopback + Caddy
 PostgreSQL        (none)            only on the `data` network; no host port
-pgvector          (none)            only on the `knowledge` network; no host port
+pgvector          (none)            (removed 2026-11-14 with AnythingLLM)
 Open WebUI        192.168.1.102:8080 LAN-only UFW rule; also chat.homelab.test
-AnythingLLM       192.168.1.102:3001 LAN-only UFW rule; also llm.homelab.test
+AnythingLLM       192.168.1.102:3001 (removed 2026-11-14; port closed)
 Syncthing         192.168.1.102:22000 (tcp+udp), 21027/udp  LAN-only; GUI on loopback + Caddy
 ```
 
@@ -5207,7 +5204,7 @@ If the signing key is lost, future images can be signed with a new key, but old 
 [ ] CI pipeline green, image signed with SBOM
 [ ] check-pins.sh 45/45 rootless + 5/5 rootful
 [ ] check-boot.sh PASS 0 warnings
-[ ] knowledge network + pgvector + Open WebUI + AnythingLLM + Syncthing running
+[ ] Open WebUI + Syncthing running (AnythingLLM removed 2026-11-14)
 [ ] Syncthing paired, PDF/Markdown scope verified, receive-only on the server
 [ ] chat/llm/sync vhosts + DNS records behind Authelia
 [ ] remote Ollama reachable at 192.168.1.101:11434; both apps list the model
@@ -5340,11 +5337,10 @@ This chapter consolidates the failure modes documented across the build and the 
 | Open WebUI crash-loops with `ValueError: Unknown embedding engine` | `RAG_EMBEDDING_ENGINE=sentence-transformers` | Set it to **empty**; if the bad value persisted in `webui.db`, stop the unit and clear the data directory |
 | Syncthing reports 0 files although the folder is full | `.stignore` starts with `*` | Put the negated patterns first; Syncthing is first-match-wins |
 | Syncthing cannot reach the peer | UFW, wrong device ID, or the peer has not added this device | Check `22000/tcp+udp` from the LAN; verify both device IDs; `podman logs syncthing` |
-| AnythingLLM never becomes healthy, CPU pinned | `UserNS=keep-id` started `storage-chown-by-maps` | Use `User=0:0`; kill the chown loop before restarting |
-| AnythingLLM has no vector tables yet | Tables are created on first embed | Upload one document to a workspace |
+
 | `sync.homelab.test` returns `502` | Caddy cannot reach `syncthing:8384` | `podman exec caddy wget -qO- http://syncthing:8384/`; verify the `proxy` network |
 | Syncthing GUI rejects the proxied Host header | Host check failed | The vhost must forward `Host: sync.homelab.test`; verify with `curl -H 'Host: sync.homelab.test'` inside Caddy |
-| Chat has no model | No provider configured or the Mac is offline | Check `curl http://192.168.1.101:11434/api/tags`; verify `OLLAMA_BASE_URL` (Open WebUI) and `LLM_PROVIDER`/`OLLAMA_BASE_PATH` (AnythingLLM) |
+| Chat has no model | No provider configured or the Mac is offline | Check `curl http://192.168.1.101:11434/api/tags`; verify `OLLAMA_BASE_URL` in `open-webui.container` |
 | Open WebUI lists the wrong models | A persisted value in `webui.db` (`config` table, `ollama.base_urls`) overrides the env default — env vars are only defaults | Stop the unit, set `ollama.base_urls` to `["http://192.168.1.101:11434"]`, start; or change it in Admin → Settings → Connections |
 | Open WebUI silently reaches this host instead of the Mac | `host.docker.internal` resolves to `169.254.1.2` (the host) inside rootless Podman | Use the explicit LAN URL; the host's own Ollama was removed on 2026-11-14 |
 | Chat replies are empty | Thinking model consumed a tiny `num_predict` budget | Raise the token limit; `qwen3.5:9B` reasons before answering |
@@ -5478,20 +5474,18 @@ This environment already contains one silent, latent failure that took the machi
 
 ## 25. Knowledge, documents, and local AI
 
-**Current status: deployed (2026-11-14).** Four rootless containers provide a private document library and two local-first AI front ends: **Syncthing** replicates the laptop library to the server, **Open WebUI** and **AnythingLLM** provide chat and document workspaces, and **pgvector** is the vector store for AnythingLLM. Generation runs on the **MacBook M4 at `192.168.1.101:11434`** (Ollama, `qwen3.5:9B`); embeddings stay on this server. Nothing here uses a cloud provider.
+**Current status: deployed (2026-11-14), AnythingLLM removed (2026-11-14).** Two rootless containers provide a private document library and a local-first AI front end: **Syncthing** replicates the laptop library to the server, and **Open WebUI** provides chat and document RAG. Generation runs on the **MacBook M4 at `192.168.1.101:11434`** (Ollama, `qwen3.5:9B`); embeddings stay on this server. Nothing here uses a cloud provider. AnythingLLM and its dedicated pgvector container were removed on 2026-11-14; see [25.5](#255-anythingllm-removal-record).
 
 ### 25.1 Components
 
 | Container | Image pin | Networks | Host exposure | Role |
 |---|---|---|---|---|
-| `pgvector` | `docker.io/pgvector/pgvector:pg18-trixie` | `knowledge` | none published | Vector store for AnythingLLM |
 | `open-webui` | `ghcr.io/open-webui/open-webui:v0.13.3` | `proxy` | `192.168.1.102:8080` | Chat UI, Chroma-backed RAG |
-| `anythingllm` | `docker.io/mintplexlabs/anythingllm:1.19.0` | `proxy`, `knowledge` | `192.168.1.102:3001` | Document workspaces, pgvector |
 | `syncthing` | `docker.io/syncthing/syncthing:2.1.7` | `proxy` | `127.0.0.1:8384`, `192.168.1.102:22000` (tcp+udp), `192.168.1.102:21027/udp` | Laptop to server document sync |
 
-The `knowledge` network is dedicated (`10.89.4.0/24`). Only AnythingLLM and pgvector are attached to it; Open WebUI and Syncthing stay on `proxy`.
+Both containers stay on the shared `proxy` network (`10.89.0.0/24`). The former dedicated `knowledge` network (`10.89.4.0/24`) was removed together with AnythingLLM and pgvector.
 
-Quadlets live in `~/.config/containers/systemd/`: `knowledge.network`, `pgvector.container`, `open-webui.container`, `anythingllm.container`, `syncthing.container`. All carry `[Install] WantedBy=default.target` and restart automatically after reboot.
+Quadlets live in `~/.config/containers/systemd/`: `open-webui.container` and `syncthing.container`. Both carry `[Install] WantedBy=default.target` and restart automatically after reboot.
 
 ### 25.2 Storage layout
 
@@ -5500,16 +5494,12 @@ Quadlets live in `~/.config/containers/systemd/`: `knowledge.network`, `pgvector
 | `/srv/homelab/data/knowledge/source/Books` | `0750` | Receive-only sync destination for the laptop library |
 | `/srv/homelab/data/open-webui/data` | `0750` | Open WebUI SQLite, uploads, Chroma, model cache |
 | `/srv/homelab/data/open-webui/secrets/webui.env` | `0600` | `WEBUI_SECRET_KEY` |
-| `/srv/homelab/data/anythingllm/storage` | `0750` | AnythingLLM SQLite and uploads |
-| `/srv/homelab/data/anythingllm/secrets/anythingllm.env` | `0600` | JWT secret, pgvector DSN, vector/embedding settings |
-| `/srv/homelab/data/pgvector/data` | `0700` | PostgreSQL 18 data directory |
-| `/srv/homelab/data/pgvector/secrets/pgvector.env` | `0600` | PostgreSQL password |
 | `/srv/homelab/data/syncthing/config` | `0750` | Syncthing config, keys, index |
-| `/srv/homelab/backups/{open-webui,anythingllm,pgvector,syncthing}` | `0750` | Manual backup targets |
+| `/srv/homelab/backups/{open-webui,syncthing}` | `0750` | Manual backup targets |
 
 Secret values are never recorded in this book. Read them from the `0600` files when needed; do not copy them into shell history or chat.
 
-The document library is **only** under `knowledge/`. Neither app mounts the sync source, so neither can write into it. AnythingLLM and Open WebUI keep their own uploads under their own data directories.
+The document library is **only** under `knowledge/`. Open WebUI does not mount the sync source, so it cannot write into it; uploads stay under its own data directory.
 
 ### 25.3 Syncthing: pairing and scope
 
@@ -5578,14 +5568,44 @@ The equivalent UI path is Admin → Settings → Connections → Ollama Base URL
 
 CPU-only embedding and Chroma were smoke-tested on this host (no AVX2): `SentenceTransformer(...).encode()` returns a 384-dimension vector, and a Chroma collection accepts and counts an embedding.
 
-### 25.5 AnythingLLM and pgvector
+**Tuning applied 2026-11-14 (speed-focused).** These live in the `config` table of `webui.db`, so they survive restarts and override the quadlet defaults:
 
-- `docker.io/mintplexlabs/anythingllm:1.19.0`, published on `192.168.1.102:3001`, attached to `proxy` and `knowledge`.
-- Runs as `User=0:0`. Under rootless Podman this maps to host uid 1000. Do **not** switch it to `UserNS=keep-id`: that triggered a `storage-chown-by-maps` loop that pinned a CPU core and blocked startup. No `SYS_ADMIN` capability is granted.
-- `/srv/homelab/data/anythingllm/secrets/anythingllm.env` is bind-mounted read-write at `/app/server/.env` (`0600`). It carries `JWT_SECRET`, `PGVECTOR_CONNECTION_STRING`, `VECTOR_DB=pgvector`, `EMBEDDING_ENGINE=native`, plus the Ollama provider settings `LLM_PROVIDER=ollama`, `OLLAMA_BASE_PATH`, `OLLAMA_MODEL_PREF`, and `OLLAMA_MODEL_TOKEN_LIMIT`.
-- pgvector runs PostgreSQL 18 with the `vector` extension (`0.8.7`) created in database `anythingllm`, user `vectors`. It is a separate container from the existing `postgres` service; that database was not modified.
-- AnythingLLM creates its vector tables lazily on first document embedding. An empty `public` schema before the first ingest is expected.
-- Connectivity from the AnythingLLM container to pgvector was verified directly (`current_database=anythingllm`, `vector 0.8.7`).
+| Key | Value | Why |
+|---|---|---|
+| `models.default_params` | `num_ctx=16384`, `temperature=0.6`, `top_p=0.95`, `top_k=20`, `repeat_penalty=1.05`, `num_predict=4096`, plus the `system` prompt below | Bounds the KV cache and decoding; caps runaway generations |
+| `rag.embedding_batch_size` | `32` (was `1`) | The single biggest ingest speedup on a CPU-only host |
+| `rag.chunk_size` / `rag.chunk_overlap` | `1500` / `200` | Book-sized prose chunks; nothing had been ingested yet, so no re-embed was needed |
+| `rag.top_k` | `8` (was `10`) | About 3k tokens of context per turn instead of 3.7k |
+| `rag.enable_hybrid_search` | `true` | BM25 plus vector recall for names and technical terms |
+| `task.tags.enable`, `task.follow_up.enable` | `false` | Each was an extra LLM round-trip to the Mac after every answer |
+| `ui.enable_community_sharing` | `false` | No outbound calls on a private instance |
+| `ui.default_models` | `["qwen3.5:9B"]` | Chat opens on the only model instead of resolving it first |
+
+The default system prompt (model-level, applied to every chat) is:
+
+```text
+You are a precise, helpful assistant on a private homelab. The user's library of books and notes is available as retrieved context.
+
+- When context is provided, ground the answer in it and cite sources inline as [id].
+- If the context does not answer the question, say so in one sentence, then answer from general knowledge and label it as general knowledge.
+- Lead with the answer, then give the shortest supporting detail. Skip preambles, apologies, and restating the question.
+- Use Markdown lightly: short paragraphs, flat bullet lists, and fenced code blocks with a language tag.
+- Never invent citations, quotations, page numbers, or file names.
+- If a request is genuinely ambiguous, ask one focused question instead of guessing.
+```
+
+Edit it in Workspace → Models → `qwen3.5:9B` → System Prompt (stored as `params.system`). A per-chat system prompt still wins over this default.
+
+Caddy compresses the SPA with `encode zstd gzip` on `chat.homelab.test`. The frontend bundle is ~250 MB on disk with individual chunks over 2 MB, so compression is a large first-load win.
+
+### 25.5 AnythingLLM removal record
+
+AnythingLLM and its dedicated pgvector container were **removed on 2026-11-14** at the operator's request, to keep a single AI front end. Removed: containers `anythingllm` and `pgvector`, their quadlets, both images (3.5 GB and 492 MB), the `knowledge` network, `/srv/homelab/data/anythingllm`, `/srv/homelab/data/pgvector`, the `llm.homelab.test` Caddy vhost, its Technitium A record, and UFW rule 11 (`3001/tcp`). No documents had been ingested, so nothing was lost.
+
+Two failures found while diagnosing it are worth keeping:
+
+1. **Authelia rejects any client `Authorization` header it cannot parse.** AnythingLLM's SPA sends its own `Authorization` header; Authelia tried to read it as an Authelia credential and answered `401` with a 16-byte `text/plain` body `401 Unauthorized` and `WWW-Authenticate: Basic realm="Authorization Required"`. This happened on *every* `/api/*` call, including routes with no app-side auth, which made it look like an AnythingLLM bug. The log line to look for is `failed to parse content of Authorization header: invalid scheme: the scheme is missing`. `forward_auth { header_up -Authorization }` is **not** honoured by this Caddy version: it validates but is silently dropped from the adapted config. A working fix would need a `route` block that saves the header in a variable, deletes it for the auth subrequest, and restores it before `reverse_proxy`.
+2. **Never `install` or `mv` over a single-file bind mount.** `install` replaces the inode, while the container's bind mount stays pinned to the old one: the host file changed, `podman exec caddy grep` still showed the old content, and `caddy reload` kept loading the old config. Write in place (`cp new old`), and restart the container if the inode was already replaced.
 
 ### 25.6 Model provider: remote Ollama
 
@@ -5598,34 +5618,37 @@ Inference runs on the **MacBook M4 at `192.168.1.101:11434`**, not on this serve
 | Model | `qwen3.5:9B` — 9.7B parameters, `nvfp4`/MLX, 262,144-token context |
 | Capabilities | completion, vision, tools, thinking |
 
-The Mac's address is **DHCP-reserved on the router**, so it should stay at `192.168.1.101`. If it ever changes, update `OLLAMA_BASE_URL` (Open WebUI) and `OLLAMA_BASE_PATH` (AnythingLLM) and restart both. A sleeping or firewalled Mac presents as `connection refused` on `11434` even though the host still answers ping.
+The Mac's address is **DHCP-reserved on the router**, so it should stay at `192.168.1.101`. If it ever changes, update `OLLAMA_BASE_URL` in Open WebUI and restart. A sleeping or firewalled Mac presents as `connection refused` on `11434` even though the host still answers ping.
 
 Wiring:
 
 | App | Variables | Where |
 |---|---|---|
 | Open WebUI | `ENABLE_OLLAMA_API=true`, `OLLAMA_BASE_URL=http://192.168.1.101:11434` | `open-webui.container` |
-| AnythingLLM | `LLM_PROVIDER=ollama`, `OLLAMA_BASE_PATH=http://192.168.1.101:11434`, `OLLAMA_MODEL_PREF=qwen3.5:9B`, `OLLAMA_MODEL_TOKEN_LIMIT=8192` | `anythingllm.env` |
 
-AnythingLLM resolves the provider from `process.env.LLM_PROVIDER` (`getLLMProviderConnector`: `provider ?? LLM_PROVIDER ?? "openai"`), so the env file is sufficient; no UI step is required. Open WebUI reads `OLLAMA_BASE_URL` and falls back to it when `OLLAMA_BASE_URLS` is empty. Both containers reach the endpoint directly over the LAN; no `host.docker.internal` shim is needed.
+Open WebUI reads `OLLAMA_BASE_URL` and falls back to it when `OLLAMA_BASE_URLS` is empty. The container reaches the endpoint directly over the LAN; no `host.docker.internal` shim is needed.
 
-**Embeddings deliberately stay local.** Open WebUI uses in-container MiniLM (384-dim) and AnythingLLM uses `NativeEmbedder` (`Xenova/all-MiniLM-L6-v2`). The Mac has no Ollama embedding model installed, and local embeddings keep ingestion and retrieval working when the laptop is asleep. Only generation depends on the Mac being reachable.
+**Embeddings deliberately stay local.** Open WebUI uses in-container MiniLM (384-dim). Local embeddings keep ingestion and retrieval working when the Mac is asleep or away; only generation depends on the Mac being reachable. Nothing was ingested before the 2026-11-14 tuning, so the embedder could still be changed later without re-embedding; after the first ingest, switching invalidates every vector.
 
 `qwen3.5:9B` is a **thinking** model: responses include a reasoning block before the answer. A very low token budget (`num_predict` around 8) can be consumed entirely by reasoning and return an empty `response`, which looks like a failure but is not.
 
 Verification (run from the server):
 
 ```bash
-# reachability from the host and from each container
+# reachability from the host and from the container
 curl -s http://192.168.1.101:11434/api/tags
 podman exec open-webui python -c "import urllib.request,json;print([m['name'] for m in json.load(urllib.request.urlopen('http://192.168.1.101:11434/api/tags'))['models']])"
-podman exec anythingllm node -e "fetch('http://192.168.1.101:11434/api/tags').then(r=>r.json()).then(d=>console.log(d.models.map(m=>m.name)))"
 
 # Open WebUI effective config
 podman exec -w /app/backend open-webui python -c "from open_webui.config import OLLAMA_BASE_URLS; print(OLLAMA_BASE_URLS)"
+```
 
-# AnythingLLM effective provider
-podman exec anythingllm node -e 'require("/app/server/node_modules/dotenv").config({path:"/app/server/.env"});const {getLLMProvider}=require("/app/server/utils/helpers");const p=getLLMProvider({});console.log(p.constructor.name,p.basePath,p.model)'
+A quick generation benchmark (the Mac must be awake and serving):
+
+```bash
+/usr/bin/time -f 'wall=%es' curl -s --max-time 170 -X POST http://192.168.1.101:11434/api/chat \
+  -d '{"model":"qwen3.5:9B","messages":[{"role":"user","content":"List three uses of a vector database."}],"stream":false,"options":{"num_predict":256}}' \
+  | python3 -c "import json,sys;d=json.load(sys.stdin);print('tps',round(d['eval_count']/(d['eval_duration']/1e9),1),'| prompt_ms',round(d['prompt_eval_duration']/1e6))"
 ```
 
 If the Mac is offline, chat returns a connection error; documents, embeddings, and the sync library are unaffected. Do not add a cloud fallback.
@@ -5635,26 +5658,24 @@ If the Mac is offline, chat returns a connection error; documents, embeddings, a
 | Name | LAN URL | HTTPS (Authelia) | Backend |
 |---|---|---|---|
 | Open WebUI | `http://192.168.1.102:8080` | `https://chat.homelab.test` | `open-webui:8080` |
-| AnythingLLM | `http://192.168.1.102:3001` | `https://llm.homelab.test` | `anythingllm:3001` |
 | Syncthing | `http://127.0.0.1:8384` (server only) | `https://sync.homelab.test` | `syncthing:8384` |
 
-All three HTTPS names sit behind Authelia forward-auth (`default_policy: two_factor`). DNS A records for `chat`, `llm`, and `sync` were added to the `homelab.test` zone in Technitium.
+Both HTTPS names sit behind Authelia forward-auth (`default_policy: two_factor`). DNS A records for `chat` and `sync` live in the `homelab.test` zone in Technitium; the former `llm` record was deleted with AnythingLLM.
 
-UFW allows `8080/tcp`, `3001/tcp`, `22000/tcp`, `22000/udp`, and `21027/udp` from `192.168.1.0/24` only. Nothing is exposed to the internet. The Syncthing GUI is published on loopback only.
+UFW allows `8080/tcp`, `22000/tcp`, `22000/udp`, and `21027/udp` from `192.168.1.0/24` only. Nothing is exposed to the internet. The Syncthing GUI is published on loopback only. Port `3001/tcp` is closed again now that AnythingLLM is gone.
 
 ### 25.8 Operations
 
 ```bash
 # status
-systemctl --user status pgvector open-webui anythingllm syncthing
+systemctl --user status open-webui syncthing
 
 # logs
 podman logs --tail 50 open-webui
-podman logs --tail 50 anythingllm
 podman logs --tail 50 syncthing
 
 # restart one service
-systemctl --user restart anythingllm.service
+systemctl --user restart open-webui.service
 
 # Syncthing folder status (server)
 KEY=$(grep -o '<apikey>[^<]*' /srv/homelab/data/syncthing/config/config/config.xml | sed 's/<apikey>//')
@@ -5664,25 +5685,22 @@ curl -fsS -H "X-API-Key: $KEY" 'http://127.0.0.1:8384/rest/db/status?folder=book
 KEY=$(grep -o '<apikey>[^<]*' ~/.local/state/syncthing/config.xml | sed 's/<apikey>//')
 curl -fsS -X POST -H "X-API-Key: $KEY" 'http://127.0.0.1:8384/rest/db/scan?folder=books'
 
-# pgvector health and extension
-podman exec pgvector pg_isready -U vectors -d anythingllm
-podman exec pgvector psql -U vectors -d anythingllm -c 'select extname, extversion from pg_extension;'
-
 # remote Ollama reachability and model
 curl -s http://192.168.1.101:11434/api/tags
 curl -s http://192.168.1.101:11434/api/ps
 ```
 
-Adding documents: upload them through the Open WebUI or AnythingLLM UI into the operator's own workspace. Bulk ingestion is a manual, deliberate step; the sync destination is not mounted into either app.
+Adding documents: upload them through the Open WebUI UI into the operator's own knowledge collection. Bulk ingestion is a manual, deliberate step; the sync destination is not mounted into the app.
 
 ### 25.9 Known limitations
 
-1. **Chat depends on the MacBook.** If `192.168.1.101:11434` is unreachable, generation fails. Embeddings, document storage, and sync stay local and keep working.
+1. **Chat depends on the MacBook.** If `192.168.1.101:11434` is unreachable, generation fails with `connection refused`. Embeddings, document storage, and sync stay local and keep working.
 2. **Switching embedders re-embeds everything.** Moving from the local MiniLM embedder to an Ollama embedding model (e.g. after `ollama pull nomic-embed-text`) invalidates existing vectors; plan a full re-ingest.
 3. **Settings live in SQLite, not the quadlet.** Changing an `Environment=` value does not override a setting the admin UI has already persisted in `webui.db`. Change it in the UI (or the DB) and restart; see [25.4](#254-open-webui).
 4. **Chroma is smoke-tested, not load-tested.** A real document upload through the UI is still the acceptance test.
-5. **No automated backups.** The directories above are copy targets for a manual stop-copy-start or database dump.
-6. **Single failing HDD.** See [Chapter 20](#20-security-model-and-known-risks).
+5. **The 2026-11-14 tuning is unbenchmarked end to end.** The Mac was offline during the change, so no generation or ingest timing exists yet; the first real upload and chat will establish the baseline.
+6. **No automated backups.** The directories above are copy targets for a manual stop-copy-start or database dump.
+7. **Single failing HDD.** See [Chapter 20](#20-security-model-and-known-risks).
 
 ---
 
@@ -5793,11 +5811,11 @@ echo "===== guards ====="
 
 | Network | Subnet | Members |
 |---|---|---|
-| `proxy` | `10.89.0.0/24` | caddy, authelia, forgejo, woodpecker-server, zot, netdata, openobserve, alloy, pgadmin, technitium, open-webui, anythingllm, syncthing |
+| `proxy` | `10.89.0.0/24` | caddy, authelia, forgejo, woodpecker-server, zot, netdata, openobserve, alloy, pgadmin, technitium, open-webui, syncthing |
 | `ci` | `10.89.2.0/24` | woodpecker-server, woodpecker-agent |
 | `internal` | `10.89.1.0/24` | forgejo |
 | `data` | `10.89.3.0/24` | postgres, pgadmin |
-| `knowledge` | `10.89.4.0/24` | pgvector, anythingllm |
+*(removed 2026-11-14)*
 | `podman` | `10.88.0.0/16` | default (unused by these services) |
 
 ### Appendix C: File, directory, and permission map

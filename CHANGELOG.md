@@ -8,6 +8,17 @@
 
 ---
 
+## 2026-12-01
+
+### Private learning repositories and GitHub mirroring plan
+
+- Created two **private, empty** Forgejo repositories under `BM6`: `learn-go` and `learn-rust`, both with default branch `main`, via the Forgejo API using a short-lived admin token that was revoked immediately afterwards. Verified `is_private=1`, empty, and anonymous access returns `404` by design.
+- Verified the Forgejo container can reach `github.com` (`git ls-remote https://github.com/git/git.git HEAD` → success), so native push mirrors are viable.
+- Documented both delivery options in [Chapter 11.10](#1110-github-push-mirroring): the native Forgejo push mirror (PAT stored in Forgejo, pushes on every commit) and a Woodpecker CI-gated push (runs checks first, then pushes with a `github_token` secret). The GitHub PAT is not stored on this host or in this book.
+- Open WebUI remains healthy (`200`), but the model list is empty while the MacBook's Ollama at `192.168.1.101:11434` is offline (`connection refused`); embeddings and RAG are unaffected.
+
+---
+
 ## 2026-11-14
 
 ### Local DNS cutover on the two controlled machines

@@ -2159,6 +2159,8 @@ Forgejo delivers webhooks to `https://ci.homelab.test/api/hook...`. Caddy bypass
 | `BM6/ci-smoke` | early smoke pipelines | green |
 | `BM6/Bumba` | early pipelines | green |
 | `BM6/supply-chain-demo` | 1–7 | 6 and 7 green |
+| `BM6/learn-go` | none yet | not activated (private, empty) |
+| `BM6/learn-rust` | none yet | not activated (private, empty) |
 
 The agent registers itself as agent id 4 with backend `docker` and capacity 2. This is normal after recreating the agent container; the registration is keyed by the agent secret, not by container identity.
 
@@ -2197,6 +2199,62 @@ systemctl --user start woodpecker-server.service woodpecker-agent.service
 ```
 
 Upgrade server and agent **together** to the same version. Mixed versions can break the gRPC protocol. Bump both image tags, `daemon-reload`, restart server then agent, and verify a pipeline. Keep the prior tags for rollback.
+
+### 11.10 GitHub push mirroring
+
+Two private learning repositories exist in Forgejo: `BM6/learn-go` and `BM6/learn-rust` (created 2026-12-01, empty, default branch `main`). Each is meant to be copied to a same-named **empty** GitHub repository on every push.
+
+Use one of two delivery models; do not enable both at once.
+
+**A. Forgejo native push mirror (simple, recommended).** Forgejo pushes to GitHub itself on every commit. The GitHub side needs a fine-grained PAT restricted to the two repositories with **Contents: read and write**. In Forgejo: repository → **Settings → Repository → Push Mirrors → Add Push Mirror**:
+
+| Field | Value |
+|---|---|
+| Git remote URL | `https://github.com/<github-user>/learn-go.git` |
+| Username | GitHub username |
+| Password | the PAT (entered in the UI; never written down here) |
+| Sync when commits are pushed | on |
+
+The token is stored encrypted in Forgejo's database. Do not put it in a shell command, a doc, or chat. Because this host is LAN-only, GitHub cannot call back; the mirror is outbound only, which is all that is needed.
+
+**B. CI-gated push (checks must pass first).** Skip the push mirror and add a Woodpecker secret named `github_token`, then a final pipeline step that pushes only after the test steps succeed:
+
+```yaml
+when:
+  - event: push
+    branch: main
+
+steps:
+  - name: checks
+    image: golang:1.24
+    commands:
+      - test -z "$(gofmt -l .)"
+      - go vet ./...
+      - go test ./...
+
+  - name: push-to-github
+    image: alpine/git:2.45.2
+    environment:
+      GITHUB_TOKEN:
+        from_secret: github_token
+    commands:
+      - git config --global credential.helper store
+      - printf 'https://x-access-token:%s@github.com\n' "$${GITHUB_TOKEN}" > "$${HOME}/.git-credentials"
+      - git remote add github https://github.com/<github-user>/learn-go.git
+      - git push github "HEAD:refs/heads/$${CI_COMMIT_BRANCH}"
+      - git push github --tags
+```
+
+Woodpecker aborts the pipeline when a step fails, so a red build never reaches GitHub. Verified: the `ci` network can reach `github.com`, and the Forgejo container can `git ls-remote` it.
+
+**Verification:** `git ls-remote` from the server for reachability, and a test commit for delivery:
+
+```bash
+podman exec forgejo sh -c 'git ls-remote https://github.com/<github-user>/learn-go.git HEAD'
+# after a push to Forgejo, the GitHub repo should show the same commit
+```
+
+Anonymous access to `https://git.homelab.test/BM6/learn-go` returns `404` by design: Forgejo hides private repositories.
 
 ---
 

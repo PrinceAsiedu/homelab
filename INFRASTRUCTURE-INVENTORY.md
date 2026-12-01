@@ -129,7 +129,7 @@ Notable container settings (from the Quadlets):
 
 **Historical leftovers (not part of the architecture):** four stopped containers using floating Authelia `latest` images — `focused_vaughan`, `recursing_joliot`, `eloquent_lumiere`, `zen_carson`. They exited weeks before the audit and publish nothing.
 
-**Forgejo repositories:** `BM6/ci-smoke`, `BM6/Bumba`, `BM6/supply-chain-demo`, plus private `BM6/learn-go` and `BM6/learn-rust` (created 2026-12-01, default branch `main`). Both learning repos push-mirror to private GitHub repos `PrinceAsiedu/learn-go` and `PrinceAsiedu/learn-rust` on every commit, verified 2026-12-01. The fine-grained PAT is stored encrypted in Forgejo's database and is not recorded on this host or in this document.
+**Forgejo repositories:** `BM6/ci-smoke`, `BM6/Bumba`, `BM6/supply-chain-demo`, plus private `BM6/learn-go` and `BM6/learn-rust` (created 2026-12-01, default branch `main`). Both learning repos push-mirror to private GitHub repos `PrinceAsiedu/learn-go` and `PrinceAsiedu/learn-rust` on every commit, verified 2026-12-01. Both are activated in Woodpecker and running `.woodpecker.yml` (Go fmt/vet/test; Rust fmt/clippy/test); pipeline #1 is green on each, with build steps skipped until a module manifest exists. The fine-grained PAT is stored encrypted in Forgejo's database and is not recorded on this host or in this document.
 
 ---
 

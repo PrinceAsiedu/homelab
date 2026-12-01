@@ -2159,8 +2159,8 @@ Forgejo delivers webhooks to `https://ci.homelab.test/api/hook...`. Caddy bypass
 | `BM6/ci-smoke` | early smoke pipelines | green |
 | `BM6/Bumba` | early pipelines | green |
 | `BM6/supply-chain-demo` | 1–7 | 6 and 7 green |
-| `BM6/learn-go` | none yet | not activated (private, empty) |
-| `BM6/learn-rust` | none yet | not activated (private, empty) |
+| `BM6/learn-go` | #1 | green (fmt; vet/test skipped until `go.mod` exists) |
+| `BM6/learn-rust` | #1 | green (fmt; clippy/test skipped until `Cargo.toml` exists) |
 
 The agent registers itself as agent id 4 with backend `docker` and capacity 2. This is normal after recreating the agent container; the registration is keyed by the agent secret, not by container identity.
 

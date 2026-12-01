@@ -181,7 +181,7 @@ Fourteen rootless containers run under `ipsix`; one rootful container runs as a 
 |---|---|---|---|---|
 | `caddy` | `docker.io/library/caddy:2.11.9` | `proxy` | `0.0.0.0:80`, `0.0.0.0:443` | Up, healthy |
 | `authelia` | `docker.io/authelia/authelia:4.39.28` | `proxy` | `127.0.0.1:9091` | Up, healthy |
-| `forgejo` | `codeberg.org/forgejo/forgejo:17.0.1-rootless` | `proxy`, `internal` | none published (SSH 2222 internal only) | Up, healthy |
+| `forgejo` | `codeberg.org/forgejo/forgejo:17.0.1-rootless` | `proxy`, `internal` | `192.168.1.102:2222` (SSH) | Up, healthy |
 | `woodpecker-server` | `docker.io/woodpeckerci/woodpecker-server:v3.20.1` | `ci`, `proxy` | none published | Up |
 | `woodpecker-agent` | `docker.io/woodpeckerci/woodpecker-agent:v3.20.1` | `ci` | none published | Up |
 | `zot` | `ghcr.io/project-zot/zot:v2.1.23` | `proxy` | none published | Up |
@@ -625,7 +625,7 @@ Rules (all LAN-scoped):
 | 53 | UDP/TCP | `192.168.1.0/24` | Intended local DNS on `192.168.1.102` | **no listener**; dormant |
 | 8443 | TCP | `192.168.1.0/24` | Unknown historical service | **no listener**; stale |
 | 8445 | TCP | `192.168.1.0/24` | `code-server` web UI | active but unauthenticated |
-| 2222 | TCP | `192.168.1.0/24` | Forgejo SSH, per rule comment | **no host publish**; stale |
+| 2222 | TCP | `192.168.1.0/24` | Forgejo SSH | active, published on `192.168.1.102` |
 | 8000 | TCP | `192.168.1.0/24` | `legacy-printer-app` | active, unintended |
 
 Verification and cleanup:
@@ -1185,7 +1185,7 @@ Do not expose SSH or Caddy directly to the public Internet because Tailscale exi
 | 41641 | UDP | `0.0.0.0`, `[::]` | `tailscaled` | Tailscale |
 | 323 | UDP | loopback | `chronyd` | time sync |
 
-Ports 8443 and 2222 are allowed by UFW but have no listener. Port 2222 is Forgejo's internal SSH port, not published to the host.
+Port 8443 is allowed by UFW but has no listener. Port 2222 is now Forgejo's published SSH port on `192.168.1.102` (see [Chapter 10](#10-forgejo-git-service)).
 
 ```bash
 sudo ss -lntup
@@ -1618,8 +1618,8 @@ Forgejo is the source-control foundation. It hosts the repositories that Woodpec
 | Database | SQLite at `/var/lib/gitea/data/gitea.db` |
 | Data root | `/srv/homelab/data/forgejo` |
 | Networks | `proxy`, `internal` |
-| Host ports | none |
-| Internal SSH | `2222` inside the container, not published |
+| Host ports | `192.168.1.102:2222` (SSH) |
+| SSH | `2222` inside the container, published on the LAN IP |
 | Authentication | native password + Authelia OIDC |
 | Health | `wget -q --spider http://127.0.0.1:3000/` |
 
@@ -1643,6 +1643,9 @@ Environment=USER_UID=1000 USER_GID=1000
 # Network Segmentation
 Network=proxy
 Network=internal
+
+# Built-in SSH for git over SSH (LAN only)
+PublishPort=192.168.1.102:2222:2222
 
 # Data and configuration
 Volume=/srv/homelab/data/forgejo:/var/lib/gitea:Z
@@ -1815,7 +1818,7 @@ Key decisions:
 - **Registration disabled.** Accounts arrive through OIDC or are created by an admin.
 - **`REVERSE_PROXY_LIMIT = 1`** because exactly one proxy (Caddy) sits in front.
 - **`ALLOWED_HOST_LIST = external,loopback,private`** lets Forgejo deliver webhooks to Woodpecker over the private `proxy` network.
-- **`START_SSH_SERVER = true`** with internal port 2222. There is no host publish, so git-over-SSH is currently unusable from the LAN unless a publish is added.
+- **`START_SSH_SERVER = true`** with internal port 2222, published to the host as `192.168.1.102:2222` via the Quadlet's `PublishPort`. Use `ssh://git@git.homelab.test:2222/OWNER/REPO.git`.
 
 ### 10.5 Data layout
 
@@ -1969,7 +1972,7 @@ Only the second form is safe while the service runs, and the backup file must th
 | `redirect_uri` mismatch | Auth source name differs from Authelia URI | Rename source or fix Authelia client |
 | Webhook not delivered | `ALLOWED_HOST_LIST` too restrictive | Add `private`; verify Woodpecker URL |
 | Login works but no admin rights | Group claim not mapped | Check `--group-claim-name groups --admin-group admins` |
-| SSH clone fails | Port 2222 not published to the host | Add `PublishPort=2222:2222` if required, then update UFW |
+| SSH clone fails | Port 2222 not reachable | Check `podman port forgejo` shows `2222/tcp -> 192.168.1.102:2222`, UFW rule 8 is present, and the URL includes `:2222` |
 
 ---
 
@@ -2262,6 +2265,13 @@ podman exec forgejo sh -c 'git ls-remote https://github.com/<github-user>/learn-
 ```
 
 Anonymous access to `https://git.homelab.test/BM6/learn-go` returns `404` by design: Forgejo hides private repositories.
+
+**Cloning and pushing from a workstation.** Git over HTTPS has no credential cache by default, so it prompts on every push. Choose one:
+
+- **SSH (recommended).** Forgejo's built-in SSH is published at `192.168.1.102:2222`, so the URL must include the port: `ssh://git@git.homelab.test:2222/BM6/learn-go.git`. Add the workstation's public key under Forgejo → **Settings → SSH / GPG Keys**, then `ssh -p 2222 -T git@git.homelab.test` should answer `Hi BM6!`. An optional `~/.ssh/config` block (`Host git.homelab.test` / `Port 2222` / `User git`) allows the short `git@git.homelab.test:BM6/learn-go.git`.
+- **HTTPS with a credential helper.** Create an access token in Forgejo (**Settings → Applications**), then set `git config --global credential.helper store` (writes `~/.git-credentials`, mode `0600`) or `cache --timeout=86400` (memory only). Use the token as the password, not the login password. On a desktop, `libsecret` (Linux) or `osxkeychain` (macOS) keeps it encrypted instead of plaintext.
+
+CI runs on **Forgejo** pushes only; the GitHub mirror never triggers Woodpecker, because GitHub cannot reach this LAN.
 
 ---
 
@@ -4784,7 +4794,7 @@ Host ports 80/443  ->  Caddy (rootless container)
         |             protected vhosts
         v
 Other host listeners (bypass Caddy): code-server :8445, legacy-printer-app :8000,
-sshd :22, Forgejo SSH 2222 (rule only)
+sshd :22, Forgejo SSH 2222 (published on 192.168.1.102)
         |
         v
 Rootless Podman user namespace (uid 1000 -> 100000:65536)
@@ -4906,7 +4916,7 @@ The gate is a *demonstration* for the demo application; the homelab's own servic
 | R4 | `ollama` bound to `0.0.0.0:11434` | **Resolved** (2026-11-14) | Service removed entirely; port closed | — |
 | R5 | `legacy-printer-app` on `0.0.0.0:8000` | Medium | Allowed from LAN, no purpose | Disable, mask, remove rule |
 | R6 | Zot not behind forward-auth | Low (by design) | `/v2/` returns 401 | Keep; do not add forward-auth |
-| R7 | Stale UFW rules (53, 8443, 2222) | Low | No listeners | Confirm intent, then remove |
+| R7 | Stale UFW rule for 8443 | Low | No listener | Confirm intent, then remove; 2222 is now active for Forgejo SSH |
 | R8 | X11/TCP forwarding enabled in sshd | Low | Enabled | Disable if not tunnelling |
 | R9 | Local DNS now deployed | Low | Technitium live on `192.168.1.102:53` | Keep forwarders healthy; document client DNS settings |
 | R13 | DNSSEC validation disabled in Technitium | Low | Forwarders validate upstream | Re-enable if UDP 53 egress to authorities is fixed |
@@ -5046,7 +5056,7 @@ Technitium was designed and configured, and UFW still carries port-53 rules, but
 Local DNS            : deploy Technitium, or formalise /etc/hosts management?
 code-server          : disable, tunnel, token, or proxy behind Authelia?
 legacy-printer-app   : disable and mask (recommended) or leave?
-Stale UFW rules      : remove 53/8443/2222 after confirming intent?
+Stale UFW rule       : remove 8443 after confirming intent? (2222 is now in use)
 Backups              : choose an off-host target and schedule it
 Disk                 : replace /dev/sda before it fails
 ```
@@ -5112,7 +5122,7 @@ sudo ufw enable
 sudo ufw status verbose
 ```
 
-Add the other rules (53, 2222, 8000, 8443, 8445) only as the services that need them are deployed. Do not copy the stale rules wholesale.
+Add the other rules (53, 8000, 8443, 8445) only as the services that need them are deployed. Rule 2222 is in use by Forgejo SSH. Do not copy the stale rules wholesale.
 
 **Networking** (`/etc/netplan/*.yaml`), `networkd` renderer, DHCP with DNS disabled:
 
@@ -5338,7 +5348,7 @@ This chapter consolidates the failure modes documented across the build and the 
 |---|---|---|
 | Forgejo healthcheck red | Wrong health path or startup still running | Check `podman logs forgejo`; allow start period |
 | OIDC login fails | Authelia client secret or redirect mismatch | Re-check the OIDC client config on both sides |
-| Repository clone over SSH fails | Port 2222 not published | Publish Forgejo SSH or use HTTPS |
+| Repository clone over SSH fails | Port 2222 not reachable | Confirm `podman port forgejo` shows `2222/tcp -> 192.168.1.102:2222`, UFW rule 8 is present, and the URL includes `:2222` |
 | Cannot write git data | Wrong owner/mode on `/srv/homelab/data/forgejo/{git,custom,indexers}` | Restore `0700` and the expected uid/gid |
 
 ### 23.6 Woodpecker CI
@@ -5856,7 +5866,7 @@ echo "===== guards ====="
 | 9091 | TCP | `127.0.0.1` | Authelia (rootlessport) | loopback only | behind Caddy |
 | 41641 | UDP | `0.0.0.0`, `[::]` | `tailscaled` | — | Tailscale |
 | 34880/64742 | TCP | `tailscale0` | `tailscaled` | — | Tailscale |
-| 2222 | TCP | — | none | rule present | stale; no publish |
+| 2222 | TCP | `192.168.1.102` | Forgejo SSH (rootlessport) | LAN | `ssh://git@git.homelab.test:2222` |
 | 8443 | TCP | — | none | rule present | stale; no listener |
 
 **Reverse-proxy routes (verified):**

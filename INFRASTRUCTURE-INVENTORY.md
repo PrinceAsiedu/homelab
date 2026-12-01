@@ -98,7 +98,7 @@ Fourteen rootless containers run under `ipsix`; one rootful container runs as a 
 |---|---|---|---|---|
 | `caddy` | `docker.io/library/caddy:2.11.9` | `proxy` | `0.0.0.0:80`, `0.0.0.0:443` | Up, **healthy** |
 | `authelia` | `docker.io/authelia/authelia:4.39.28` | `proxy` | `127.0.0.1:9091` | Up, **healthy** |
-| `forgejo` | `codeberg.org/forgejo/forgejo:17.0.1-rootless` | `proxy`, `internal` | none published (SSH 2222 internal) | Up, **healthy** |
+| `forgejo` | `codeberg.org/forgejo/forgejo:17.0.1-rootless` | `proxy`, `internal` | `192.168.1.102:2222` (SSH) | Up, **healthy** |
 | `woodpecker-server` | `docker.io/woodpeckerci/woodpecker-server:v3.20.1` | `ci`, `proxy` | none published | Up |
 | `woodpecker-agent` | `docker.io/woodpeckerci/woodpecker-agent:v3.20.1` | `ci` | none published | Up |
 | `zot` | `ghcr.io/project-zot/zot:v2.1.23` | `proxy` | none published | Up |
@@ -195,7 +195,7 @@ TLS is the Caddy **internal CA**. Expected unauthenticated response codes are th
 | 34880 | TCP | `100.117.235.97%tailscale0` | `tailscaled` | — | Tailscale |
 | 323 | UDP | `127.0.0.1`, `[::1]` | `chronyd` | — | NTP |
 | 68 | UDP | `192.168.1.102%enp2s0` | `systemd-networkd` | — | DHCP client |
-| 2222 | TCP | — | none | rule present | **stale**, no publish |
+| 2222 | TCP | `192.168.1.102` | Forgejo SSH (`rootlessport`) | LAN only | `ssh://git@git.homelab.test:2222` |
 | 8443 | TCP | — | none | rule present | **stale**, no listener |
 
 **UFW (`Status: active`, logging on/low):**
@@ -529,7 +529,7 @@ wireplumber       0.5.13-1ubuntu1.1      # present again; user units active
 | G4 | `ollama` bound to `0.0.0.0:11434` | **Resolved** (2026-11-14): service removed entirely | Port closed; no cloud fallback |
 | G5 | `legacy-printer-app` on `0.0.0.0:8000` | Live, unintended | Disable and mask |
 | G6 | Passwordless sudo for `ipsix` | `NOPASSWD:ALL` | Require a password or scope the rule |
-| G7 | Stale UFW rules (53, 8443, 2222) | No listeners | Confirm intent, then remove |
+| G7 | Stale UFW rules (53, 8443) | No listeners | Confirm intent, then remove (2222 is now in use by Forgejo SSH) |
 | G8 | Local DNS | **Deployed** (2026-11-12) | Technitium live; client DNS settings remain manual |
 | G13 | DNSSEC validation in Technitium | Disabled | Forwarders validate upstream; re-enable if UDP 53 egress to authorities is fixed |
 | G9 | `X11Forwarding`/`AllowTcpForwarding` enabled | Live | Disable if no tunnelling is needed |
@@ -551,7 +551,7 @@ wireplumber       0.5.13-1ubuntu1.1      # present again; user units active
 
 | Date | Change |
 |---|---|
-| 2026-12-01 | Created private, empty Forgejo repositories `BM6/learn-go` and `BM6/learn-rust` (default branch `main`) via the API with a short-lived token that was revoked immediately. Anonymous access returns `404` by design. Verified outbound `git ls-remote` to GitHub from the Forgejo container. Documented native push-mirror and CI-gated push options in playbook 11.10; no PAT is stored on this host or in this document. |
+| 2026-12-01 | Published Forgejo's built-in SSH server on `192.168.1.102:2222` by adding `PublishPort=192.168.1.102:2222:2222` to the Forgejo Quadlet (`START_SSH_SERVER=true`, `SSH_PORT`/`SSH_LISTEN_PORT=2222` were already set). `podman port forgejo` now shows `2222/tcp -> 192.168.1.102:2222`, `ss` confirms the listener, TCP is open and the SSH banner/auth responds (`Permission denied (publickey)` without a key is expected). SSH key `GitOps` is added and verified. Clone URL is `ssh://git@git.homelab.test:2222/BM6/REPO.git`. Repos are now documented as private, mirroring, and CI-green. | Created private, empty Forgejo repositories `BM6/learn-go` and `BM6/learn-rust` (default branch `main`) via the API with a short-lived token that was revoked immediately. Anonymous access returns `404` by design. Verified outbound `git ls-remote` to GitHub from the Forgejo container. Documented native push-mirror and CI-gated push options in playbook 11.10; no PAT is stored on this host or in this document. |
 | 2026-11-14 | Added the `knowledge` network (`10.89.4.0/24`) and four rootless services: `pgvector` (`pgvector/pgvector:pg18-trixie`), `open-webui` (`ghcr.io/open-webui/open-webui:v0.13.3`), `anythingllm` (`mintplexlabs/anythingllm:1.19.0`), and `syncthing` (`syncthing/syncthing:2.1.7`). Documented `/srv/homelab/data/knowledge/source/Books` (receive-only, 205 PDFs / 5,994,476,340 bytes) and the three new `0600` env files. Added vhosts `chat`, `llm`, `sync`; A records `chat`, `llm`, `sync`; UFW rules 10–14 (8080, 3001, 22000 tcp+udp, 21027/udp, LAN-only). Container count is now 16 rootless + 1 rootful. Recorded gaps G14–G18 (no LLM provider, open signup, no real ingest, no backups, embedder switch cost). Same day, wired both front ends to remote Ollama `192.168.1.101:11434` (`qwen3.5:9B`) for generation while keeping embeddings local; G14 is now resolved. Then fixed a wrong-model report: Open WebUI's persisted `ollama.base_urls` was `["http://host.docker.internal:11434"]`, which resolves to this host (`169.254.1.2`) and listed the local `glm4`/`qwen2.5-coder` models; corrected to the Mac URL (G19). Finally removed the host's own Ollama entirely (unit, binary, user, group, 6.9 GiB of models; port 11434 closed), resolving G4, and set `ENABLE_SIGNUP=false`, resolving G15. |
 | 2026-11-14 (later) | Removed AnythingLLM and pgvector entirely: containers, quadlets, images (3.5 GB + 492 MB), the `knowledge` network, data dirs, the `llm.homelab.test` vhost, its Technitium A record, and UFW rule 11 (3001). Open WebUI tuned for speed: `rag.embedding_batch_size` 1→32, `rag.chunk_size` 1024→1500, `rag.chunk_overlap` 100→200, `rag.top_k` 10→8, `rag.enable_hybrid_search` false→true, `task.tags.enable`/`task.follow_up.enable` true→false, `ui.enable_community_sharing` true→false, `ui.default_models` → `["qwen3.5:9B"]`, `models.default_params` → num_ctx=16384, temperature=0.6, top_p=0.95, top_k=20, repeat_penalty=1.05, num_predict=4096 plus a 736-char system prompt. Caddy `encode zstd gzip` added on `chat.homelab.test`. Container count is now 14 rootless + 1 rootful. |
 | 2026-11-12 | Rewritten from the verified read-only audit. Kernel `7.0.0-43-generic`; rootful Tetragon confirmed active with four policies; host services `ollama`/`code-server`/`legacy-printer-app` documented; SMART attributes recorded; local-DNS and backup gaps stated explicitly. Standing documentation rule adopted (playbook §1.4, Chapter 24). PostgreSQL 18.7, pgAdmin 9.19.0, and Technitium 15.6.2 deployed; local DNS live with split DNS; `*.homelab.test` now served by Technitium. |

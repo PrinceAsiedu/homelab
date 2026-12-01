@@ -15,6 +15,7 @@
 - Created two **private, empty** Forgejo repositories under `BM6`: `learn-go` and `learn-rust`, both with default branch `main`, via the Forgejo API using a short-lived admin token that was revoked immediately afterwards. Verified `is_private=1`, empty, and anonymous access returns `404` by design.
 - Verified the Forgejo container can reach `github.com` (`git ls-remote https://github.com/git/git.git HEAD` → success), so native push mirrors are viable.
 - Documented both delivery options in [Chapter 11.10](#1110-github-push-mirroring): the native Forgejo push mirror (PAT stored in Forgejo, pushes on every commit) and a Woodpecker CI-gated push (runs checks first, then pushes with a `github_token` secret). The GitHub PAT is not stored on this host or in this book.
+- **Verified working:** `PrinceAsiedu/learn-go` and `PrinceAsiedu/learn-rust` are private, have `permissions.push=true`, and mirror on commit. GitHub heads match Forgejo (`deaf41c` and `c285c76`). Two gotchas found: a fine-grained PAT needs **Contents: Read and write** set explicitly (write is not automatic), and "Sync when commits are pushed" is a per-mirror toggle — `learn-rust` was created with it off.
 - Open WebUI remains healthy (`200`), but the model list is empty while the MacBook's Ollama at `192.168.1.101:11434` is offline (`connection refused`); embeddings and RAG are unaffected.
 
 ---

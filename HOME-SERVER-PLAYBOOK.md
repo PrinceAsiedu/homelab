@@ -2217,6 +2217,13 @@ Use one of two delivery models; do not enable both at once.
 
 The token is stored encrypted in Forgejo's database. Do not put it in a shell command, a doc, or chat. Because this host is LAN-only, GitHub cannot call back; the mirror is outbound only, which is all that is needed.
 
+Two settings are easy to miss and both cause `403 Write access to repository not granted`:
+
+- A fine-grained PAT does **not** inherit write access. **Contents: Read and write** must be set explicitly on the token, and the two repositories must be listed under "Only select repositories". Editing the token later is enough; the string does not change.
+- **"Sync when commits are pushed" is per mirror**, not global. Enable it on each repository's mirror, otherwise it only runs on the interval.
+
+Verified 2026-12-01: both mirrors push successfully and the GitHub commits match Forgejo (`learn-go` `deaf41c`, `learn-rust` `c285c76`).
+
 **B. CI-gated push (checks must pass first).** Skip the push mirror and add a Woodpecker secret named `github_token`, then a final pipeline step that pushes only after the test steps succeed:
 
 ```yaml

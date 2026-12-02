@@ -51,7 +51,6 @@
 | `podman` bridge | `10.88.0.1/16` | Podman default | up |
 | `proxy` bridge | `10.89.0.1/24` | Podman network | up |
 | `data` bridge | `10.89.3.1/24` | Podman network | up |
-| `knowledge` bridge | `10.89.4.1/24` | Podman network | up |
 
 - Gateway: `192.168.1.1`.
 - DNS: `systemd-resolved` stub on `127.0.0.53:53` and `127.0.0.54:53`; upstreams `1.1.1.3`, `1.0.0.3` (netplan disables DHCP-provided DNS).
@@ -92,7 +91,7 @@ Supporting packages: `uidmap 1:4.17.4-2ubuntu3`, `slirp4netns 1.3.3-1`.
 
 ## 4. Containers
 
-Fourteen rootless containers run under `ipsix`; one rootful container runs as a deliberate security exception. All fifteen are `Up` after the 2026-11-14 reboot; AnythingLLM and pgvector were removed the same day.
+Twelve rootless containers run under `ipsix`; one rootful container runs as a deliberate security exception. All thirteen are `Up`. AnythingLLM and pgvector were removed 2026-11-14; Open WebUI and Syncthing were removed 2026-12-02.
 
 | Container | Image (pin) | Networks | Host exposure | State |
 |---|---|---|---|---|
@@ -108,8 +107,6 @@ Fourteen rootless containers run under `ipsix`; one rootful container runs as a 
 | `pgadmin` | `docker.io/dpage/pgadmin4:9.19.0` | `proxy`, `data` | none published (behind Caddy) | Up |
 | `postgres` | `docker.io/library/postgres:18.7-trixie` | `data` | none published | Up, **healthy** |
 | `technitium` | `docker.io/technitium/dns-server:15.6.2` | `proxy` | `192.168.1.102:53` (tcp+udp), `127.0.0.1:5380` | Up, **healthy** |
-| `open-webui` | `ghcr.io/open-webui/open-webui:v0.13.3` | `proxy` | `192.168.1.102:8080` | Up, **healthy** |
-| `syncthing` | `docker.io/syncthing/syncthing:2.1.7` | `proxy` | `127.0.0.1:8384`, `192.168.1.102:22000` (tcp+udp), `192.168.1.102:21027/udp` | Up, **healthy** |
 | `tetragon` | `quay.io/cilium/tetragon:v1.8.0` | `none` | none (unix socket only) | Up (**rootful**) |
 
 Notable container settings (from the Quadlets):
@@ -122,10 +119,7 @@ Notable container settings (from the Quadlets):
 - `postgres` uses `UserNS=keep-id:uid=999,gid=999` and stores state in `/srv/homelab/data/postgres/data`; no host port is published.
 - `pgadmin` uses `UserNS=keep-id:uid=5050,gid=5050` and is pre-registered with the `postgres` server via `servers.json`.
 - `technitium` publishes `53` on `192.168.1.102` (tcp+udp) and `5380` on loopback; config lives in `/srv/homelab/data/technitium/dns`.
-- `open-webui` has `RAG_EMBEDDING_ENGINE` **empty** (local sentence-transformers MiniLM, 384-dim), `VECTOR_DB=chroma`, `ENABLE_OLLAMA_API=true`, `OLLAMA_BASE_URL=http://192.168.1.101:11434`, and `ENABLE_SIGNUP=false` (the admin account exists). Tuned values live in the `config` table of `webui.db` (see playbook 25.4). **Settings are persisted in the `config` table of `webui.db` and override the quadlet's `Environment=` defaults**; the Ollama endpoint must be changed in the DB or the admin UI, not just the unit file.
-- `syncthing` publishes its GUI on loopback only, sync ports on `192.168.1.102`, and mounts `/srv/homelab/data/knowledge/source/Books` at `/data/Books` as a **receive-only** folder.
-
-**External LAN dependency (not on this host):** Ollama `0.40.16` at `192.168.1.101:11434` on the MacBook M4 (address DHCP-reserved on the router), serving `qwen3.5:9B` (9.7B, `nvfp4`/MLX, 262,144-token context, vision/tools/thinking). Both front ends use it for generation only; if it is offline, chat fails but embeddings, stored documents, and sync are unaffected. No cloud provider is configured anywhere.
+**Knowledge services removed 2026-12-02.** `open-webui` and `syncthing` are gone, with their quadlets, images, data directories, vhosts, DNS records and UFW rules. The knowledge-base stack now runs on `silk-dome`. See playbook Chapter 25.
 
 **Historical leftovers (not part of the architecture):** four stopped containers using floating Authelia `latest` images — `focused_vaughan`, `recursing_joliot`, `eloquent_lumiere`, `zen_carson`. They exited weeks before the audit and publish nothing.
 
@@ -137,7 +131,7 @@ Notable container settings (from the Quadlets):
 
 | Network | Subnet | Members |
 |---|---|---|
-| `proxy` | `10.89.0.0/24` | caddy, authelia, forgejo, woodpecker-server, zot, netdata, openobserve, alloy, pgadmin, technitium, open-webui, syncthing |
+| `proxy` | `10.89.0.0/24` | caddy, authelia, forgejo, woodpecker-server, zot, netdata, openobserve, alloy, pgadmin, technitium |
 | `internal` | `10.89.1.0/24` | forgejo |
 | `ci` | `10.89.2.0/24` | woodpecker-server, woodpecker-agent |
 | `data` | `10.89.3.0/24` | postgres, pgadmin |
@@ -164,9 +158,8 @@ TLS is the Caddy **internal CA**. Expected unauthenticated response codes are th
 | `observe.homelab.test` | `openobserve:5080` | Authelia forward-auth **plus** OpenObserve login | 302 → `auth.homelab.test` |
 | `db.homelab.test` | `pgadmin:80` | Authelia forward-auth **plus** pgAdmin login | 302 → `auth.homelab.test` |
 | `dns.homelab.test` | `technitium:5380` | Authelia forward-auth **plus** Technitium login | 302 → `auth.homelab.test` |
-| `chat.homelab.test` | `open-webui:8080` | Authelia forward-auth | 302 → `auth.homelab.test` |
-*(removed 2026-11-14: `llm.homelab.test` / `3001`)*
-| `sync.homelab.test` | `syncthing:8384` | Authelia forward-auth | 302 → `auth.homelab.test` |
+
+*(removed: `llm.homelab.test` with AnythingLLM 2026-11-14; `chat.homelab.test` and `sync.homelab.test` with Open WebUI and Syncthing 2026-12-02)*
 
 `homelab.homelab.test` does **not** resolve (canonical name is `homelab.test`). `registry.homelab.test/v2/` returning `401` unauthenticated is the intended OCI behaviour, not a fault.
 
@@ -185,11 +178,7 @@ TLS is the Caddy **internal CA**. Expected unauthenticated response codes are th
 | 8000 | TCP | `0.0.0.0`, `[::]` | `legacy-printer-app` | LAN | unintended |
 | 8445 | TCP | `192.168.1.102` | `code-server` | LAN | **no authentication** |
 | 5380 | TCP | `127.0.0.1` | Technitium (`rootlessport`) | loopback only | behind Caddy at `dns.homelab.test` |
-| 8080 | TCP | `192.168.1.102` | Open WebUI (`rootlessport`) | LAN | also `chat.homelab.test` |
-*(3001 removed 2026-11-14 with AnythingLLM; closed)*
-| 8384 | TCP | `127.0.0.1` | Syncthing (`rootlessport`) | loopback only | GUI behind Caddy at `sync.homelab.test` |
-| 22000 | TCP/UDP | `192.168.1.102` | Syncthing (`rootlessport`) | LAN | sync protocol + QUIC |
-| 21027 | UDP | `192.168.1.102` | Syncthing (`rootlessport`) | LAN | local discovery |
+*(removed and closed: `3001` with AnythingLLM 2026-11-14; `8080`, `8384`, `22000`, `21027` with Open WebUI and Syncthing 2026-12-02)*
 | 9091 | TCP | `127.0.0.1` | Authelia (`rootlessport`) | loopback only | behind Caddy |
 | 41641 | UDP | `0.0.0.0`, `[::]` | `tailscaled` | — | Tailscale |
 | 34880 | TCP | `100.117.235.97%tailscale0` | `tailscaled` | — | Tailscale |
@@ -211,14 +200,10 @@ Default: deny (incoming), allow (outgoing), deny (routed)
 [ 7] 8445/tcp              ALLOW IN  192.168.1.0/24
 [ 8] 2222/tcp              ALLOW IN  192.168.1.0/24   # Forgejo SSH for local LAN
 [ 9] 8000/tcp              ALLOW IN  192.168.1.0/24
-[10] 192.168.1.102 8080/tcp   ALLOW IN  192.168.1.0/24   # Open WebUI
-*(rule 11 removed 2026-11-14; 3001 closed)*
-[12] 192.168.1.102 22000/tcp  ALLOW IN  192.168.1.0/24   # Syncthing TCP
-[13] 192.168.1.102 22000/udp  ALLOW IN  192.168.1.0/24   # Syncthing QUIC
-[14] 192.168.1.102 21027/udp  ALLOW IN  192.168.1.0/24   # Syncthing discovery
+*(rules 10-14 removed 2026-12-02 with Open WebUI and Syncthing; 3001 was removed 2026-11-14)*
 ```
 
-Rules 6 and 8 have no matching listener on the host; rules 4–5 are live (Technitium on `192.168.1.102:53`). Rules 10–14 are live and LAN-only. Stale/dormant rules are documented rather than assumed useful.
+Rule 6 has no matching listener. Rules 4–5 are live (Technitium on `192.168.1.102:53`) and rule 8 is live (Forgejo SSH on `2222`). Stale/dormant rules are documented rather than assumed useful.
 
 **SSH (`openssh-server 1:10.2p1-2ubuntu3.8`):**
 
@@ -244,8 +229,6 @@ alloy.service            authelia.service         caddy.service
 forgejo.service          netdata.service          openobserve.service
 pgadmin.service          postgres.service         technitium.service
 woodpecker-agent.service woodpecker-server.service zot.service
-open-webui.service
-syncthing.service        knowledge-network.service
 ```
 
 Also active under the user manager but not service units of interest: `dbus.service`, `pipewire.service`, `pipewire-pulse.service`, `wireplumber.service`. `podman-user-wait-network-online.service` exited successfully; `podman.service` is inactive (rootless).
@@ -361,9 +344,6 @@ All state is bind-mounted from `/srv/homelab/data/` (owner `ipsix:ipsix`, mode `
 | `/srv/homelab/data/pgadmin/secrets/pgadmin.env` | ipsix:ipsix | 0600 |
 | `/srv/homelab/data/pgadmin/servers.json` | ipsix:ipsix | 0600 (contains DB password) |
 | `/srv/homelab/data/technitium/secrets/admin_password` | ipsix:ipsix | 0600 |
-| `/srv/homelab/data/open-webui/secrets/webui.env` | ipsix:ipsix | 0600 |
-*(removed 2026-11-14 with AnythingLLM)*
-*(removed 2026-11-14 with AnythingLLM)*
 | Caddy CA private keys (`caddy/pki/authorities/local/*.key`) | ipsix:ipsix | 0600 |
 | Caddy per-vhost cert keys (`caddy/data/.../certificates/local/*/*.key`) | ipsix:ipsix | 0600 |
 
@@ -375,9 +355,6 @@ All state is bind-mounted from `/srv/homelab/data/` (owner `ipsix:ipsix`, mode `
 /srv/homelab/data/forgejo/{custom,git,indexers}/   ipsix:ipsix   0700
 /srv/homelab/data/zot/registry/          ipsix:ipsix   0750
 /srv/homelab/data/tetragon/run/          root:root     0750
-/srv/homelab/data/open-webui/secrets/    ipsix:ipsix   0700
-*(removed 2026-11-14 with AnythingLLM)*
-*(removed 2026-11-14 with AnythingLLM)*
 ```
 
 **Service data trees:**
@@ -400,10 +377,6 @@ All state is bind-mounted from `/srv/homelab/data/` (owner `ipsix:ipsix`, mode `
 | `/srv/homelab/data/pgadmin/` | pgAdmin state + servers.json + secrets |
 | `/srv/homelab/data/technitium/dns/` | Technitium zones, settings, cache, logs |
 | `/srv/homelab/data/technitium/secrets/` | Technitium admin password |
-| `/srv/homelab/data/knowledge/source/Books/` | Synced PDF/Markdown library (receive-only Syncthing folder) |
-| `/srv/homelab/data/open-webui/{data,secrets}/` | Open WebUI SQLite, Chroma, uploads, cache, `webui.env` |
-*(removed 2026-11-14 with AnythingLLM and pgvector)*
-| `/srv/homelab/data/syncthing/config/` | Syncthing identity, config, index |
 
 **Quadlet sources (with historical `.bak` copies):**
 
@@ -413,7 +386,6 @@ All state is bind-mounted from `/srv/homelab/data/` (owner `ipsix:ipsix`, mode `
   forgejo.container          netdata.container           openobserve.container
   woodpecker-agent.container woodpecker-server.container zot.container
   pgadmin.container          postgres.container          technitium.container
-  open-webui.container        syncthing.container
   *.container.bak.2026-11-09 / .bak.2026-11-10   (superseded copies, kept)
 /etc/containers/systemd/
   tetragon.container
@@ -438,7 +410,6 @@ The backup artifacts on the host are two manual copies plus empty target directo
 ```text
 /srv/homelab/backups/authelia/db.sqlite3.2026-11-09
 /srv/homelab/backups/technitium/technitium-data-2026-11-12.tar.gz
-/srv/homelab/backups/{open-webui,syncthing}/   (0750)
 ```
 
 The Authelia copy exists because the original Authelia database was encrypted with a lost key and had to be replaced. Treat the environment as **not backed up**. Backup strategy, restore procedure, and disaster scenarios are in [Chapter 19 of the playbook](HOME-SERVER-PLAYBOOK.md#19-backup-restore-and-disaster-recovery).
@@ -536,14 +507,13 @@ wireplumber       0.5.13-1ubuntu1.1      # present again; user units active
 | G10 | 100 Mb/s link | Two-pair cable | Replace with four-pair Cat5e/Cat6 |
 | G11 | PipeWire/WirePlumber present despite cleanup | Live | Decide whether to remove again |
 | G12 | Thermal headroom (idle 75–80 °C, one 91 °C reading) | Historical record | Monitor; clean/repaste if needed |
-| G14 | LLM provider for Open WebUI | **Resolved** (2026-11-14): remote Ollama `192.168.1.101:11434`, `qwen3.5:9B` | Keep the Mac reachable; no cloud fallback |
-| G15 | Open WebUI signup open (`ENABLE_SIGNUP=true`) | **Resolved** (2026-11-14): admin exists, signup disabled in quadlet and persisted config | — |
-| G19 | Open WebUI settings persisted in `webui.db` override quadlet `Environment=` | By design | Change via the admin UI or the DB, then restart; do not assume the unit file wins |
-| G16 | No real document ingest through either UI | Storage/vector wiring only | Upload one document per app to confirm the RAG path end to end |
-| G17 | No backup of the knowledge services | Directories only | Copy or dump `open-webui`, `syncthing` |
-| G18 | Switching embedders invalidates stored vectors | Design constraint | Plan a full re-ingest if the embedder changes |
+| G14 | LLM provider for Open WebUI | **Closed** (2026-12-02): service removed; knowledge base runs on `silk-dome` | — |
+| G15 | Open WebUI signup open | **Closed** (2026-12-02): service removed | — |
+| G19 | Open WebUI settings persisted in `webui.db` override quadlet `Environment=` | **Closed** (2026-12-02): service removed; lesson kept in playbook 25.4 | — |
+| G16 | No real document ingest through either UI | **Moved** to the laptop stack | Validate RAG on `silk-dome` |
+| G18 | Switching embedders invalidates stored vectors | **Moved** to the laptop stack | Plan a full re-ingest if the embedder changes |
 
-**Explicitly not installed** (do not describe as active): Prometheus, Grafana, Loki, Tempo, Uptime Kuma, Dependency-Track, GUAC, SigNoz, Coroot, Harbor, Falco. Syncthing **is** installed (2026-11-14) and is listed in §4 and §8.
+**Explicitly not installed** (do not describe as active): Prometheus, Grafana, Loki, Tempo, Uptime Kuma, Dependency-Track, GUAC, SigNoz, Coroot, Harbor, Falco. No knowledge-base, document-sync, or LLM service is installed on this host; that stack moved to the laptop `silk-dome` on 2026-12-02.
 
 ---
 
@@ -551,7 +521,9 @@ wireplumber       0.5.13-1ubuntu1.1      # present again; user units active
 
 | Date | Change |
 |---|---|
-| 2026-12-01 | Published Forgejo's built-in SSH server on `192.168.1.102:2222` by adding `PublishPort=192.168.1.102:2222:2222` to the Forgejo Quadlet (`START_SSH_SERVER=true`, `SSH_PORT`/`SSH_LISTEN_PORT=2222` were already set). `podman port forgejo` now shows `2222/tcp -> 192.168.1.102:2222`, `ss` confirms the listener, TCP is open and the SSH banner/auth responds (`Permission denied (publickey)` without a key is expected). SSH key `GitOps` is added and verified. Clone URL is `ssh://git@git.homelab.test:2222/BM6/REPO.git`. Repos are now documented as private, mirroring, and CI-green. | Created private, empty Forgejo repositories `BM6/learn-go` and `BM6/learn-rust` (default branch `main`) via the API with a short-lived token that was revoked immediately. Anonymous access returns `404` by design. Verified outbound `git ls-remote` to GitHub from the Forgejo container. Documented native push-mirror and CI-gated push options in playbook 11.10; no PAT is stored on this host or in this document. |
+| 2026-12-02 | Removed the remaining knowledge-base stack from this host at the operator's request: containers `open-webui` and `syncthing`, their quadlets, images (4.65 GB + 49.6 MB), data trees `/srv/homelab/data/{open-webui,syncthing,knowledge}` (5.6 GB of PDFs), the `chat`/`sync` Caddy vhosts and Technitium records, UFW rules 10-13 (8080, 22000 tcp/udp, 21027), and the leftover backup directories. The 205 PDFs were verified present on `silk-dome` before deletion. Container count is now 12 rootless + 1 rootful; disk use fell from 58 GB to 48 GB. The knowledge base now runs entirely on the laptop. |
+| 2026-12-01 | Published Forgejo's built-in SSH server on `192.168.1.102:2222` by adding `PublishPort=192.168.1.102:2222:2222` to the Forgejo Quadlet (`START_SSH_SERVER=true`, `SSH_PORT`/`SSH_LISTEN_PORT=2222` were already set). `podman port forgejo` now shows `2222/tcp -> 192.168.1.102:2222`, `ss` confirms the listener, TCP is open and the SSH banner/auth responds (`Permission denied (publickey)` without a key is expected). SSH key `GitOps` is added and verified. Clone URL is `ssh://git@git.homelab.test:2222/BM6/REPO.git`. Repos are now documented as private, mirroring, and CI-green. |
+| 2026-12-01 | Created private, empty Forgejo repositories `BM6/learn-go` and `BM6/learn-rust` (default branch `main`) via the API with a short-lived token that was revoked immediately. Anonymous access returns `404` by design. Verified outbound `git ls-remote` to GitHub from the Forgejo container. Documented native push-mirror and CI-gated push options in playbook 11.10; no PAT is stored on this host or in this document. |
 | 2026-11-14 | Added the `knowledge` network (`10.89.4.0/24`) and four rootless services: `pgvector` (`pgvector/pgvector:pg18-trixie`), `open-webui` (`ghcr.io/open-webui/open-webui:v0.13.3`), `anythingllm` (`mintplexlabs/anythingllm:1.19.0`), and `syncthing` (`syncthing/syncthing:2.1.7`). Documented `/srv/homelab/data/knowledge/source/Books` (receive-only, 205 PDFs / 5,994,476,340 bytes) and the three new `0600` env files. Added vhosts `chat`, `llm`, `sync`; A records `chat`, `llm`, `sync`; UFW rules 10–14 (8080, 3001, 22000 tcp+udp, 21027/udp, LAN-only). Container count is now 16 rootless + 1 rootful. Recorded gaps G14–G18 (no LLM provider, open signup, no real ingest, no backups, embedder switch cost). Same day, wired both front ends to remote Ollama `192.168.1.101:11434` (`qwen3.5:9B`) for generation while keeping embeddings local; G14 is now resolved. Then fixed a wrong-model report: Open WebUI's persisted `ollama.base_urls` was `["http://host.docker.internal:11434"]`, which resolves to this host (`169.254.1.2`) and listed the local `glm4`/`qwen2.5-coder` models; corrected to the Mac URL (G19). Finally removed the host's own Ollama entirely (unit, binary, user, group, 6.9 GiB of models; port 11434 closed), resolving G4, and set `ENABLE_SIGNUP=false`, resolving G15. |
 | 2026-11-14 (later) | Removed AnythingLLM and pgvector entirely: containers, quadlets, images (3.5 GB + 492 MB), the `knowledge` network, data dirs, the `llm.homelab.test` vhost, its Technitium A record, and UFW rule 11 (3001). Open WebUI tuned for speed: `rag.embedding_batch_size` 1→32, `rag.chunk_size` 1024→1500, `rag.chunk_overlap` 100→200, `rag.top_k` 10→8, `rag.enable_hybrid_search` false→true, `task.tags.enable`/`task.follow_up.enable` true→false, `ui.enable_community_sharing` true→false, `ui.default_models` → `["qwen3.5:9B"]`, `models.default_params` → num_ctx=16384, temperature=0.6, top_p=0.95, top_k=20, repeat_penalty=1.05, num_predict=4096 plus a 736-char system prompt. Caddy `encode zstd gzip` added on `chat.homelab.test`. Container count is now 14 rootless + 1 rootful. |
 | 2026-11-12 | Rewritten from the verified read-only audit. Kernel `7.0.0-43-generic`; rootful Tetragon confirmed active with four policies; host services `ollama`/`code-server`/`legacy-printer-app` documented; SMART attributes recorded; local-DNS and backup gaps stated explicitly. Standing documentation rule adopted (playbook §1.4, Chapter 24). PostgreSQL 18.7, pgAdmin 9.19.0, and Technitium 15.6.2 deployed; local DNS live with split DNS; `*.homelab.test` now served by Technitium. |

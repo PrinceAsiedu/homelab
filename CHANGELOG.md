@@ -8,6 +8,27 @@
 
 ---
 
+## 2026-12-02
+
+### Knowledge-base stack removed from the server
+
+Removed the remaining document/knowledge services from `homelab` at the operator's request. The server is now purely an infrastructure host (Forgejo, Woodpecker, Zot, Technitium, Authelia, Caddy, Postgres/pgAdmin, OpenObserve/Alloy, Netdata, Tetragon).
+
+- Removed containers `open-webui` and `syncthing`, their quadlets, and images `ghcr.io/open-webui/open-webui:v0.13.3` (4.65 GB) and `docker.io/syncthing/syncthing:2.1.7` (49.6 MB).
+- Removed `/srv/homelab/data/open-webui` (89 MB), `/srv/homelab/data/syncthing` (4.4 MB), and `/srv/homelab/data/knowledge` (5.6 GB). The 205-PDF library was **verified file-by-file** against `silk-dome:~/Desktop/Books` first: the laptop holds all 201 real PDFs, and the 4 server-only files were Syncthing `.stversions` snapshots. No archive was kept, per the operator.
+- Removed the `chat.homelab.test` and `sync.homelab.test` Caddy vhosts, their Technitium A records, and UFW rules 10–13 (`8080/tcp`, `22000/tcp`, `22000/udp`, `21027/udp`). Removed the stale `/srv/homelab/backups/{open-webui,syncthing,anythingllm,pgvector}` directories.
+- Verified: 12 rootless + 1 rootful container, no failed units, ports 8080/8384/22000/21027 closed, `chat`/`sync` NXDOMAIN, disk use down from 58 GB to 48 GB.
+
+### Local CPU-only knowledge base on `silk-dome`
+
+Moved the knowledge-base workload to the operator's laptop (`192.168.1.104`), fully local and CPU-only. The server is not involved in storage, embedding, retrieval, or inference.
+
+- Existing Ollama `0.31.1` (loopback `127.0.0.1:11434`, no GPU) is the inference engine. Pulled `gemma3:1b` (806 MB, Q4_K_M), `gemma3:4b` (3.4 GB), and `nomic-embed-text` (274 MB, 768-dim).
+- Measured on this Haswell i5-4310U (2C/4T, 15 W): `nomic-embed-text` ≈ 134 tokens/s; `gemma3:1b` generation ≈ 8.6 tokens/s; prompt processing ≈ 26–28 tokens/s. **Two threads beat four** (8.67 vs 6.03 tok/s generation), so the CPU is power-limited, not thread-starved.
+- Memory tuning for the LLM stack: `vm.swappiness=100` and `vm.vfs_cache_pressure=50` in `/etc/sysctl.d/99-llm-memory.conf` (the old `vm.swappiness=20` in `/etc/sysctl.conf` now points there). Rationale: prefer swapping idle desktop heaps over evicting the mmap'd model weights, which must stay in page cache. Ollama runs with `OLLAMA_MAX_LOADED_MODELS=1`, `OLLAMA_KEEP_ALIVE=5m`, `OLLAMA_NUM_PARALLEL=1`, `LLAMA_ARG_THREADS=2`, `OLLAMA_VULKAN=false`, `Nice=5`, `MemoryHigh=6G`, `MemoryMax=9G`.
+- Ingest budget is the binding constraint: at ~134 tokens/s, embedding the full 5.6 GB library is on the order of **two weeks of continuous CPU**, so the plan is to index a curated subset first rather than the whole shelf.
+- AnythingLLM (LanceDB default vector store) is viable here because the CPU exposes AVX2, which it hard-requires.
+
 ## 2026-12-01
 
 ### Private learning repositories and GitHub mirroring plan

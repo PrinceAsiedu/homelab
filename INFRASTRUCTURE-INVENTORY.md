@@ -119,7 +119,7 @@ Notable container settings (from the Quadlets):
 - `postgres` uses `UserNS=keep-id:uid=999,gid=999` and stores state in `/srv/homelab/data/postgres/data`; no host port is published.
 - `pgadmin` uses `UserNS=keep-id:uid=5050,gid=5050` and is pre-registered with the `postgres` server via `servers.json`.
 - `technitium` publishes `53` on `192.168.1.102` (tcp+udp) and `5380` on loopback; config lives in `/srv/homelab/data/technitium/dns`.
-**Knowledge services removed 2026-12-02.** `open-webui` and `syncthing` are gone, with their quadlets, images, data directories, vhosts, DNS records and UFW rules. The knowledge-base stack now runs on `silk-dome`. See playbook Chapter 25.
+**Knowledge services removed 2026-12-02.** `open-webui` and `syncthing` are gone, with their quadlets, images, data directories, vhosts, DNS records and UFW rules. The temporary knowledge-base stack on `silk-dome` was also removed: no AnythingLLM, Ollama, or local LLM models remain. See playbook Chapter 25.
 
 **Historical leftovers (not part of the architecture):** four stopped containers using floating Authelia `latest` images — `focused_vaughan`, `recursing_joliot`, `eloquent_lumiere`, `zen_carson`. They exited weeks before the audit and publish nothing.
 
@@ -510,10 +510,10 @@ wireplumber       0.5.13-1ubuntu1.1      # present again; user units active
 | G14 | LLM provider for Open WebUI | **Closed** (2026-12-02): service removed; knowledge base runs on `silk-dome` | — |
 | G15 | Open WebUI signup open | **Closed** (2026-12-02): service removed | — |
 | G19 | Open WebUI settings persisted in `webui.db` override quadlet `Environment=` | **Closed** (2026-12-02): service removed; lesson kept in playbook 25.4 | — |
-| G16 | No real document ingest through either UI | **Moved** to the laptop stack | Validate RAG on `silk-dome` |
-| G18 | Switching embedders invalidates stored vectors | **Moved** to the laptop stack | Plan a full re-ingest if the embedder changes |
+| G16 | No real document ingest through either UI | **Closed** (2026-12-02): no knowledge-base service remains | Not applicable; original PDFs remain in `~/Desktop/Books` on `silk-dome` |
+| G18 | Switching embedders invalidates stored vectors | **Closed** (2026-12-02): no vector store remains | Not applicable; recreate and re-ingest only if a knowledge base is recreated |
 
-**Explicitly not installed** (do not describe as active): Prometheus, Grafana, Loki, Tempo, Uptime Kuma, Dependency-Track, GUAC, SigNoz, Coroot, Harbor, Falco. No knowledge-base, document-sync, or LLM service is installed on this host; that stack moved to the laptop `silk-dome` on 2026-12-02.
+**Explicitly not installed** (do not describe as active): Prometheus, Grafana, Loki, Tempo, Uptime Kuma, Dependency-Track, GUAC, SigNoz, Coroot, Harbor, Falco. No knowledge-base, document-sync, or LLM service is installed on this host or on `silk-dome`.
 
 ---
 
@@ -521,6 +521,7 @@ wireplumber       0.5.13-1ubuntu1.1      # present again; user units active
 
 | Date | Change |
 |---|---|
+| 2026-12-02 | Removed the temporary local RAG experiment from `silk-dome`: AnythingLLM 1.20.0 quadlet/container/image, all `~/.local/share/anythingllm` data, autostart symlink, Ollama service/binary/systemd units, `ollama` user/group, local models under `/usr/share/ollama` and `~/.ollama`, `~/knowledge-sources`, and `/etc/sysctl.d/99-llm-memory.conf`. Restored `vm.swappiness=60`, `vm.vfs_cache_pressure=100`; ports 3001/11434 closed; `~/Desktop/Books` untouched. |
 | 2026-12-02 | Removed the remaining knowledge-base stack from this host at the operator's request: containers `open-webui` and `syncthing`, their quadlets, images (4.65 GB + 49.6 MB), data trees `/srv/homelab/data/{open-webui,syncthing,knowledge}` (5.6 GB of PDFs), the `chat`/`sync` Caddy vhosts and Technitium records, UFW rules 10-13 (8080, 22000 tcp/udp, 21027), and the leftover backup directories. The 205 PDFs were verified present on `silk-dome` before deletion. Container count is now 12 rootless + 1 rootful; disk use fell from 58 GB to 48 GB. The knowledge base now runs entirely on the laptop. |
 | 2026-12-01 | Published Forgejo's built-in SSH server on `192.168.1.102:2222` by adding `PublishPort=192.168.1.102:2222:2222` to the Forgejo Quadlet (`START_SSH_SERVER=true`, `SSH_PORT`/`SSH_LISTEN_PORT=2222` were already set). `podman port forgejo` now shows `2222/tcp -> 192.168.1.102:2222`, `ss` confirms the listener, TCP is open and the SSH banner/auth responds (`Permission denied (publickey)` without a key is expected). SSH key `GitOps` is added and verified. Clone URL is `ssh://git@git.homelab.test:2222/BM6/REPO.git`. Repos are now documented as private, mirroring, and CI-green. |
 | 2026-12-01 | Created private, empty Forgejo repositories `BM6/learn-go` and `BM6/learn-rust` (default branch `main`) via the API with a short-lived token that was revoked immediately. Anonymous access returns `404` by design. Verified outbound `git ls-remote` to GitHub from the Forgejo container. Documented native push-mirror and CI-gated push options in playbook 11.10; no PAT is stored on this host or in this document. |

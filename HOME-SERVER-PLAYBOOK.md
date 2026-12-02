@@ -4195,7 +4195,7 @@ getent passwd ollama || echo "user: gone"
 ss -ltn | grep 11434 || echo "port 11434: closed"
 ```
 
-Reinstalling would mean re-running the upstream install script and re-pulling models. Do not do that: since 2026-12-02 the knowledge base runs entirely on the laptop `silk-dome`, and this host is not an inference node. See [Chapter 25](#25-knowledge-and-ai-workloads--removed-2026-12-02).
+Reinstalling would mean re-running the upstream install script and re-pulling models. Do not do that: no knowledge-base or inference stack is currently installed, and this host is not an inference node. See [Chapter 25](#25-knowledge-and-ai-workloads--removed-2026-12-02).
 
 ### 17.2 code-server (VS Code Web)
 
@@ -5527,7 +5527,7 @@ This environment already contains one silent, latent failure that took the machi
 
 ## 25. Knowledge and AI workloads — removed 2026-12-02
 
-**Current status: none on this server.** Open WebUI and Syncthing were removed on 2026-12-02, together with the `knowledge` data tree. No document sync, embedding pipeline, RAG store, or chat front end runs on `homelab` any more. The knowledge-base stack was rebuilt entirely on the operator's laptop `silk-dome` (`192.168.1.104`).
+**Current status: none on this server.** Open WebUI and Syncthing were removed on 2026-12-02, together with the `knowledge` data tree. No document sync, embedding pipeline, RAG store, or chat front end runs on `homelab` any more. The temporary laptop experiment on `silk-dome` was also removed on 2026-12-02; no knowledge base, Ollama service, AnythingLLM container, or local LLM models are currently installed.
 
 This server stays an infrastructure host: Forgejo, Woodpecker, Zot, Technitium, Authelia, Caddy, Postgres/pgAdmin, OpenObserve/Alloy, Netdata, Tetragon.
 
@@ -5574,18 +5574,21 @@ These cost real debugging time and apply to any future front end or container on
 4. **Syncthing `.stignore` is first-match-wins.** A negated pattern (`!*.pdf`) must come before the catch-all `*`, or nothing traverses.
 5. **CPU embedding throughput sets the ingest budget.** Measured on `silk-dome`: `nomic-embed-text` at ~134 tokens/s, so a 5.6 GB library is weeks of continuous CPU, not hours. Index a curated subset first.
 
-### 25.5 Where the knowledge base lives now
+### 25.5 Temporary local RAG experiment removed
 
-On `silk-dome`, fully local and CPU-only:
+The temporary AnythingLLM/Ollama experiment on `silk-dome` was removed on 2026-12-02 at the operator's request. Nothing on `homelab` ever depended on it.
 
-| Layer | Choice |
-|---|---|
-| Inference | Ollama 0.31.1, loopback `127.0.0.1:11434`, no GPU |
-| Chat model | `gemma3:1b` (806 MB, Q4_K_M) default; `gemma3:4b` (3.4 GB) optional |
-| Embeddings | `nomic-embed-text` (274 MB, 768-dim) |
-| Documents / RAG UI | AnythingLLM with LanceDB, PDF upload and per-workspace retrieval |
+Removed from `silk-dome`:
 
-The server is not involved in inference, embedding, storage, or retrieval. If the laptop is off, the knowledge base is off; nothing on `homelab` depends on it.
+- AnythingLLM `1.20.0` user quadlet, generated service, autostart symlink, container, and `docker.io/mintplexlabs/anythingllm:1.20.0` image.
+- All AnythingLLM data under `~/.local/share/anythingllm`, including SQLite state, uploaded/processed documents, cached models, LanceDB vectors, generated keys, and encryption material.
+- Ollama service, binary, `ollama` user/group, systemd drop-ins, and all local models under `/usr/share/ollama` and `~/.ollama`, including `gemma3:1b`, `gemma3:4b`, `nomic-embed-text`, `qwen3`, `qwen3-embedding`, and any cloud model entries.
+- Temporary pulled/cached sources under `~/knowledge-sources`.
+- LLM-specific kernel tuning `/etc/sysctl.d/99-llm-memory.conf`; `vm.swappiness` and `vm.vfs_cache_pressure` restored to `60` and `100`.
+
+Verified: `anythingllm.service` not found, no `anythingllm` container/image, no `ollama.service`, no `ollama` binary, no Ollama model directories, ports `3001` and `11434` closed, no lingering background ingestion processes. The operator's `~/Desktop/Books` PDFs were not touched.
+
+The original documents on `silk-dome` remain just files in `~/Desktop/Books`. If a knowledge base is recreated later, start from a new clean data directory rather than recovering old state.
 
 ---
 

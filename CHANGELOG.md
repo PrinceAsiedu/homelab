@@ -10,6 +10,15 @@
 
 ## 2026-12-02
 
+### Temporary local RAG experiment removed
+
+Removed the experimental knowledge base at the operator's request. Nothing persistent remains.
+
+- `silk-dome`: removed AnythingLLM `1.20.0` rootless quadlet/container/autostart symlink, `docker.io/mintplexlabs/anythingllm:1.20.0` image, all `~/.local/share/anythingllm` data (SQLite, processed documents, cached models, LanceDB, generated keys/encryption material), and temporary `~/knowledge-sources` caches. Port `3001` is closed.
+- `silk-dome`: removed Ollama service, `/usr/local/bin/ollama`, systemd unit/drop-ins, `ollama` user/group, all local models under `/usr/share/ollama` and `~/.ollama`, including `gemma3:1b`, `gemma3:4b`, `nomic-embed-text`, `qwen3`, `qwen3-embedding`, and cloud model entries. Port `11434` is closed. Original `~/Desktop/Books` PDFs are untouched.
+- Removed LLM-specific `/etc/sysctl.d/99-llm-memory.conf`; restored `vm.swappiness=60`, `vm.vfs_cache_pressure=100`. No background ingestion processes remain.
+- `homelab`: reverted the temporary laptop-knowledge-base documentation and updated Chapter 25, inventory gaps, and current-state notes.
+
 ### Knowledge-base stack removed from the server
 
 Removed the remaining document/knowledge services from `homelab` at the operator's request. The server is now purely an infrastructure host (Forgejo, Woodpecker, Zot, Technitium, Authelia, Caddy, Postgres/pgAdmin, OpenObserve/Alloy, Netdata, Tetragon).

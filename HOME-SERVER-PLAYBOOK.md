@@ -5583,9 +5583,73 @@ On `silk-dome`, fully local and CPU-only:
 | Inference | Ollama 0.31.1, loopback `127.0.0.1:11434`, no GPU |
 | Chat model | `gemma3:1b` (806 MB, Q4_K_M) default; `gemma3:4b` (3.4 GB) optional |
 | Embeddings | `nomic-embed-text` (274 MB, 768-dim) |
-| Documents / RAG UI | AnythingLLM with LanceDB, PDF upload and per-workspace retrieval |
+| Documents / RAG UI | AnythingLLM 1.20.0 with LanceDB, PDF upload and per-workspace retrieval |
+| Storage | `~/.local/share/anythingllm/storage` (SQLite, documents, LanceDB) |
+| Config | `~/.local/share/anythingllm/.env`, mode `0600`; secrets never copied into docs |
 
 The server is not involved in inference, embedding, storage, or retrieval. If the laptop is off, the knowledge base is off; nothing on `homelab` depends on it.
+
+#### 25.5.1 Deployment shape
+
+AnythingLLM runs as a rootless Podman quadlet at `~/.config/containers/systemd/anythingllm.container`:
+
+```ini
+[Container]
+Image=docker.io/mintplexlabs/anythingllm:1.20.0
+ContainerName=anythingllm
+Network=host
+Environment=STORAGE_DIR=/app/server/storage
+Volume=%h/.local/share/anythingllm/storage:/app/server/storage
+Volume=%h/.local/share/anythingllm/.env:/app/server/.env
+User=0:0
+
+[Service]
+Restart=on-failure
+RestartSec=10
+Nice=10
+MemoryHigh=3G
+MemoryMax=4G
+
+[Install]
+WantedBy=default.target
+```
+
+Two non-obvious points:
+
+- **Host networking is required.** Ollama listens only on `127.0.0.1:11434`, so the container must share the host network namespace to reach it. Port `3001` is therefore reachable on the LAN at `http://192.168.1.104:3001`; it is not forwarded or exposed publicly. There is no AnythingLLM login in single-user mode, so treat the LAN as the trust boundary.
+- **`User=0:0`, not the image's default UID 1000.** Rootless Podman maps container UID 1000 to an unmapped subuid, so the app could neither read the host-owned `0600` `.env` nor write the host-owned storage directory. The startup error was `SQLite database error unable to open database file: ../storage/anythingllm.db`. Container root maps to the host user and resolves both permissions without `podman unshare chown`.
+
+Autostart uses `~/.config/systemd/user/default.target.wants/anythingllm.service` pointing at the generated quadlet unit. `systemctl --user enable` refuses generated units on this systemd version (`Unit ... is transient or generated`); the symlink is the working equivalent and is listed in `systemctl --user list-dependencies default.target`. User lingering is enabled, so the stack starts without an interactive login.
+
+#### 25.5.2 AnythingLLM settings
+
+| Setting | Value |
+|---|---|
+| LLM provider | Ollama, `http://127.0.0.1:11434` |
+| Chat model | `gemma3:1b` |
+| Embedder | Ollama, `nomic-embed-text:latest` |
+| Vector database | LanceDB |
+| Chunk size / overlap | 1000 / 150 characters |
+| Top-N context snippets | 6 |
+| Similarity threshold | 0.25 |
+| Telemetry / Swagger / metrics | disabled |
+
+The workspace system prompt is deliberately strict because a 1B model will otherwise answer from priors instead of the retrieved text:
+
+> Use ONLY the context provided below. Do not use outside knowledge. If the context does not contain the answer, reply exactly: I don't know based on the provided documents. When the context quotes a command definition, reproduce its meaning faithfully and never invert it. Keep answers to 1-3 sentences and cite the document name.
+
+#### 25.5.3 End-to-end validation
+
+Validated with `~/Desktop/Books/git-cheat-sheet-education.pdf` (4.6k characters, 1,030 estimated tokens, 6 chunks):
+
+- Upload and parse: under 1 s.
+- Embedding six chunks through `nomic-embed-text`: 9.2 s.
+- Query embedding: 1 chunk, sub-second.
+- Grounded answer after the strict prompt: “`git reset [file]` unstage a file while retaining the changes in working directory” — correct, cited to `git-cheat-sheet-education.pdf`.
+- Generation: 2.9 s at 6.3 tokens/s. **Total wall-clock latency is roughly 1–2 minutes** on this CPU because prompt evaluation and model scheduling dominate; generation speed alone understates it.
+- Without the strict prompt, the same 1B model produced a confidently wrong answer (it said the command moves a file *to* the staging area). Keep the prompt and spot-check answers. `gemma3:4b` is installed as an optional quality fallback but is slower; it is not the default.
+
+Do not index the whole `~/Desktop/Books` shelf. At ~134 embedding tokens/s the full 5.6 GB library is weeks of CPU time. Start with a curated set of small, text-heavy PDFs and add only what is actually queried.
 
 ---
 

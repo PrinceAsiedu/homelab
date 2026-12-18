@@ -11,6 +11,51 @@
 **Primary user:** `ipsix`  
 **Image baseline:** pinned stable releases, verified 2026-11-09; observability pins verified 2026-11-10 (see §55)
 
+## Current deployment status (reviewed 2026-12-18)
+
+This plan is the original build sequence. The live source of truth for what is running now is `INFRASTRUCTURE-INVENTORY.md` and `HOME-SERVER-PLAYBOOK.md`. This section summarizes plan-vs-reality.
+
+**Deployed / live (core platform):**
+- Stage 0-7 host baseline, Podman, networks, dirs, Tailscale, Caddy, temporary name resolution
+- Stage 8 Forgejo (`17.0.2-rootless`, SSH on `192.168.1.102:2222`)
+- Stage 9 Zot (`v2.1.23`)
+- Stage 10 Woodpecker CI (`v3.21.0` server+agent) — chosen over Actions runner
+- Stage 12-17 supply-chain CI pipeline demo (Gitleaks, Semgrep, Trivy, Syft, cosign, policy gates) as Woodpecker pipeline; no always-on scanner services
+- Stage 21 Netdata (`v2.13.0`)
+- Stage 22 OpenObserve (`v1.2.0`)
+- Stage 23 Alloy (`v1.22.0`)
+- Stage 27 Tetragon (`v1.8.0`, rootful, enforcing)
+- Stage 33 Local DNS (Technitium `15.6.2`)
+- Stage 34/35 Authelia (`4.39.28`) + Forgejo OIDC
+- Stage 36 Caddy internal CA trust distributed to clients/containers as needed
+- Stage 37 Observability integration (Alloy -> OpenObserve, Caddy/Authelia logs)
+- Supporting: PostgreSQL `18.7-trixie`, pgAdmin `9.19.0`
+
+**Not deployed yet (services/components, in plan order):**
+1. **Stage 11 Forgejo Actions runner** — optional alternative; Woodpecker is the active CI. Deploy only if Actions workflows are needed.
+2. **Stage 21 Dependency-Track** — not deployed (no dedicated service). SBOMs exist from CI.
+3. **Stage 22 GUAC** — not deployed.
+4. **Stage 24 Policy (Kyverno)** — not deployed (Kubernetes-only; CI policy gates already exist).
+5. **Stage 26 Availability monitoring (Uptime Kuma)** — not deployed.
+6. **Stage 28 Metrics endpoints on the stack** — not deployed (config work: expose/scrape Caddy/Forgejo/Zot/Authelia/Podman metrics).
+7. **Stage 29 Traces (Tempo)** — not deployed.
+8. **Stage 32 Vaultwarden** — not deployed (personal services phase).
+9. **Stage 33 Jellyfin** — not deployed.
+10. **Stage 34 Nextcloud** — not deployed.
+11. **Stage 35 Immich** — not deployed.
+12. **Stage 36 Paperless-ngx** — not deployed.
+13. **Stage 42 Backups** — not deployed (**critical gap given failing `/dev/sda` SMART**).
+14. **Stage 43 Database backups** — not deployed.
+15. **Stage 44 Disaster recovery drill** — not deployed.
+
+**Explicitly not planned as active now:** Grype, CodeQL service, Kyverno runtime, Tracee, Falco, Harbor, Prometheus/Grafana/Loki/Tempo as a separate stack (OpenObserve/Alloy/Netdata cover current needs), any knowledge-base/LLM service on this host.
+
+**Recommended next service deployments (priority order):**
+- First: **Backups + DB backups + restore drill (Stages 42-44)** — the disk is marginal and no off-host copy exists.
+- Then: **Uptime Kuma (Stage 26)** for simple availability visibility, and/or **Stage 28 metrics endpoints** to complete observability.
+- Then: personal services (Vaultwarden first if passwords/secrets need a home, then others as needed).
+- Defer: Dependency-Track/GUAC/Tempo until there is a concrete use; they add maintenance.
+
 ---
 
 ## 0. Purpose

@@ -17,6 +17,7 @@ This plan is the original build sequence. The live source of truth for what is r
 
 **Deployed / live (core platform):**
 - Stage 0-7 host baseline, Podman, networks, dirs, Tailscale, Caddy, temporary name resolution
+- RustFS `1.0.7` (S3-compatible object store; `rustfs.homelab.test` and `s3.homelab.test` via Caddy, with Technitium A records)
 - Stage 8 Forgejo (`17.0.2-rootless`, SSH on `192.168.1.102:2222`)
 - Stage 9 Zot (`v2.1.23`)
 - Stage 10 Woodpecker CI (`v3.21.0` server+agent) — chosen over Actions runner
@@ -45,6 +46,8 @@ This plan is the original build sequence. The live source of truth for what is r
 11. **Stage 44 Disaster recovery drill** — not deployed.
 
 **Removed from plan (2026-12-18, by decision):** Vaultwarden, Jellyfin, Immich, Paperless-ngx.
+
+**DNS-admin follow-up (2026-12-18):** Technitium A records for `rustfs.homelab.test` and `s3.homelab.test` were added to the `homelab.test` zone, and the temporary `/etc/hosts` entries were removed from `homelab` and `silk-dome`. The stored admin password file is stale relative to the live hash; update it or reset the password via the UI before using Technitium API logins again.
 
 **Explicitly not planned as active now:** Grype, CodeQL service, Kyverno runtime, Tracee, Falco, Harbor, Prometheus/Grafana/Loki/Tempo as a separate stack (OpenObserve/Alloy/Netdata cover current needs), any knowledge-base/LLM service on this host.
 
@@ -5262,6 +5265,7 @@ A pin may deliberately stay on an older major when the application's compatibili
 | Woodpecker Agent | `docker.io/woodpeckerci/woodpecker-agent` | `v3.20.1` | Must match server version |
 | Woodpecker clone plugin | `docker.io/woodpeckerci/plugin-git` | `2.11.0` | Set via `WOODPECKER_DEFAULT_CLONE_PLUGIN`; upstream default is unpinned. Must be 2.x on a 3.x server (§14.4) |
 | Zot registry | `ghcr.io/project-zot/zot` | `v2.1.23` | Full image; `zot-minimal` has no ui/search/metrics/scrub |
+| RustFS | `docker.io/rustfs/rustfs` | `1.0.7` | S3 API + console; `1.1.0-preview.*` deliberately skipped |
 | Nextcloud | `docker.io/library/nextcloud` | `35.0.2-apache` | |
 | Alpine (tests) | `docker.io/library/alpine` | `3.24.4` | Smoke tests and registry proof only |
 | PostgreSQL | `docker.io/library/postgres` | `18.6` | Only where the app supports major 18 |

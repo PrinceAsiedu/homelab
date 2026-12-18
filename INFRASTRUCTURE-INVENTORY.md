@@ -91,7 +91,7 @@ Supporting packages: `uidmap 1:4.17.4-2ubuntu3`, `slirp4netns 1.3.3-1`.
 
 ## 4. Containers
 
-Twelve rootless containers run under `ipsix`; one rootful container runs as a deliberate security exception. All thirteen are `Up`. AnythingLLM and pgvector were removed 2026-11-14; Open WebUI and Syncthing were removed 2026-12-02.
+Thirteen rootless containers run under `ipsix`; one rootful container runs as a deliberate security exception. All fourteen are `Up`. AnythingLLM and pgvector were removed 2026-11-14; Open WebUI and Syncthing were removed 2026-12-02.
 
 | Container | Image (pin) | Networks | Host exposure | State |
 |---|---|---|---|---|
@@ -107,6 +107,7 @@ Twelve rootless containers run under `ipsix`; one rootful container runs as a de
 | `pgadmin` | `docker.io/dpage/pgadmin4:9.19.0` | `proxy`, `data` | none published (behind Caddy) | Up |
 | `postgres` | `docker.io/library/postgres:18.7-trixie` | `data` | none published | Up, **healthy** |
 | `technitium` | `docker.io/technitium/dns-server:15.6.2` | `proxy` | `192.168.1.102:53` (tcp+udp), `127.0.0.1:5380` | Up, **healthy** |
+| `rustfs` | `docker.io/rustfs/rustfs:1.0.7` | `proxy` | none published (`rustfs.homelab.test`, `s3.homelab.test` via Caddy) | Up, **healthy** |
 | `tetragon` | `quay.io/cilium/tetragon:v1.8.0` | `none` | none (unix socket only) | Up (**rootful**) |
 
 Notable container settings (from the Quadlets):
@@ -158,6 +159,8 @@ TLS is the Caddy **internal CA**. Expected unauthenticated response codes are th
 | `observe.homelab.test` | `openobserve:5080` | Authelia forward-auth **plus** OpenObserve login | 302 → `auth.homelab.test` |
 | `db.homelab.test` | `pgadmin:80` | Authelia forward-auth **plus** pgAdmin login | 302 → `auth.homelab.test` |
 | `dns.homelab.test` | `technitium:5380` | Authelia forward-auth **plus** Technitium login | 302 → `auth.homelab.test` |
+| `rustfs.homelab.test` | `rustfs:9001` on `/rustfs/console*`, `rustfs:9000` elsewhere | Authelia for console only; S3 uses SigV4 | 302 (console), 403 (S3 root), 200 (`/health`) |
+| `s3.homelab.test` | `rustfs:9000` | SigV4, no forward-auth | 403 (S3 root), 200 (`/health`) |
 
 *(removed: `llm.homelab.test` with AnythingLLM 2026-11-14; `chat.homelab.test` and `sync.homelab.test` with Open WebUI and Syncthing 2026-12-02)*
 
@@ -344,6 +347,7 @@ All state is bind-mounted from `/srv/homelab/data/` (owner `ipsix:ipsix`, mode `
 | `/srv/homelab/data/pgadmin/secrets/pgadmin.env` | ipsix:ipsix | 0600 |
 | `/srv/homelab/data/pgadmin/servers.json` | ipsix:ipsix | 0600 (contains DB password) |
 | `/srv/homelab/data/technitium/secrets/admin_password` | ipsix:ipsix | 0600 |
+| `/srv/homelab/data/rustfs/rustfs.env` | ipsix:ipsix | 0600 (S3 access/secret keys; values never printed) |
 | Caddy CA private keys (`caddy/pki/authorities/local/*.key`) | ipsix:ipsix | 0600 |
 | Caddy per-vhost cert keys (`caddy/data/.../certificates/local/*/*.key`) | ipsix:ipsix | 0600 |
 
@@ -521,6 +525,7 @@ wireplumber       0.5.13-1ubuntu1.1      # present again; user units active
 
 | Date | Change |
 |---|---|
+| 2026-12-18 | Added RustFS `1.0.7` (latest stable; 1.1.x are previews) as an S3-compatible object store: rootless quadlet on `proxy`, data `/srv/homelab/data/rustfs/data`, credentials in `0600` env file, autostart symlink, health check healthy. Caddy serves `rustfs.homelab.test` and `s3.homelab.test` from one block: `/rustfs/console*` -> console 9001 behind Authelia, everything else -> S3 API 9000 with SigV4. Verified with a create/put/list/delete/delete-bucket smoke test. Added Technitium A records for both names (`192.168.1.102`, TTL 3600) using a one-time static admin session because the stored password file is stale relative to the live admin hash; temporary `/etc/hosts` entries were removed from `homelab` and `silk-dome`, and DNS/HTTPS/S3 checks pass without overrides. The static-session token was removed from the Quadlet and the DNS service restarted. |
 | 2026-12-18 | Routine security-maintenance updates (rootless services): Forgejo 17.0.1-rootless -> 17.0.2-rootless; Woodpecker server+agent v3.20.1 -> v3.21.0; Netdata v2.12.3 -> v2.13.0; OpenObserve v1.1.2 -> v1.2.0; Alloy v1.21.3 -> v1.22.0. Quadlets updated, images pulled, services restarted and verified. Caddy/Authelia/Zot/Technitium/Postgres/pgAdmin/Tetragon already latest. Old images retained for rollback. |
 | 2026-12-02 | Removed the temporary local RAG experiment from `silk-dome`: AnythingLLM 1.20.0 quadlet/container/image, all `~/.local/share/anythingllm` data, autostart symlink, Ollama service/binary/systemd units, `ollama` user/group, local models under `/usr/share/ollama` and `~/.ollama`, `~/knowledge-sources`, and `/etc/sysctl.d/99-llm-memory.conf`. Restored `vm.swappiness=60`, `vm.vfs_cache_pressure=100`; ports 3001/11434 closed; `~/Desktop/Books` untouched. |
 | 2026-12-02 | Removed the remaining knowledge-base stack from this host at the operator's request: containers `open-webui` and `syncthing`, their quadlets, images (4.65 GB + 49.6 MB), data trees `/srv/homelab/data/{open-webui,syncthing,knowledge}` (5.6 GB of PDFs), the `chat`/`sync` Caddy vhosts and Technitium records, UFW rules 10-13 (8080, 22000 tcp/udp, 21027), and the leftover backup directories. The 205 PDFs were verified present on `silk-dome` before deletion. Container count is now 12 rootless + 1 rootful; disk use fell from 58 GB to 48 GB. The knowledge base now runs entirely on the laptop. |

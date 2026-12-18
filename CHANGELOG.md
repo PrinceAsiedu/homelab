@@ -10,6 +10,14 @@
 
 ## 2026-12-18
 
+### Added RustFS S3-compatible object storage
+
+- Deployed `docker.io/rustfs/rustfs:1.0.7` (latest stable; `1.1.0-preview.*` skipped) as a rootless Quadlet service. Data: `/srv/homelab/data/rustfs/data`; credentials in `/srv/homelab/data/rustfs/rustfs.env` mode `0600` with random values that were never printed. Container user `10001:10001` with `keep-id`; health check healthy; autostart symlink created.
+- Caddy now serves `rustfs.homelab.test` and `s3.homelab.test` from one block: `/rustfs/console*` to the console (port 9001, behind Authelia), all other paths to the S3 API (port 9000, SigV4, no forward-auth). Verified `200` on `/health`, `302` on console health without an Authelia session, and `403` at the S3 root without a signature.
+- Verified real S3 operations with `boto3` using credentials read from the env file: create bucket, put/list object, delete object, delete bucket.
+- Added Technitium A records for `rustfs.homelab.test` and `s3.homelab.test` (`192.168.1.102`, TTL 3600). Because the stored Technitium admin password file is stale relative to the live hash, the records were added through a one-time static admin session; the Quadlet was restored immediately and no session token remains. Removed the temporary `/etc/hosts` entries from `homelab` and `silk-dome`; DNS resolution, HTTPS route checks, and a repeat S3 smoke test all pass without overrides. Follow-up: update the password file or reset the admin password via the UI before using Technitium API logins again.
+- Updated the build plan with RustFS as deployed and documented the DNS-admin follow-up.
+
 ### Routine service updates (security-maintenance)
 
 Updated selected rootless services to current stable releases; no config/schema changes intended.

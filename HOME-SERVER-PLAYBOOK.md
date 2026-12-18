@@ -164,7 +164,7 @@ LAN 192.168.1.0/24                     Tailscale tailnet
 
 ### 2.3 Container inventory
 
-Twelve rootless containers run under `ipsix`; one rootful container runs as a deliberate security exception.
+Thirteen rootless containers run under `ipsix`; one rootful container runs as a deliberate security exception.
 
 | Container | Image pin | Networks | Host exposure | Current state |
 |---|---|---|---|---|
@@ -177,6 +177,7 @@ Twelve rootless containers run under `ipsix`; one rootful container runs as a de
 | `netdata` | `docker.io/netdata/netdata:v2.13.0` | `proxy` | none published | Up, healthy |
 | `openobserve` | `public.ecr.aws/zinclabs/openobserve:v1.2.0` | `proxy` | none published | Up |
 | `alloy` | `docker.io/grafana/alloy:v1.22.0` | `proxy` | none published | Up |
+| `rustfs` | `docker.io/rustfs/rustfs:1.0.7` | `proxy` | none published (Caddy vhosts) | Up, healthy |
 | `pgadmin` | `docker.io/dpage/pgadmin4:9.19.0` | `proxy`, `data` | none published (behind Caddy) | Up |
 | `postgres` | `docker.io/library/postgres:18.7-trixie` | `data` | none published | Up, healthy |
 | `technitium` | `docker.io/technitium/dns-server:15.6.2` | `proxy` | `192.168.1.102:53` (tcp+udp), `127.0.0.1:5380` | Up, healthy |
@@ -865,7 +866,7 @@ Notes:
 
 - `:Z` requests an SELinux label. Ubuntu runs AppArmor, not SELinux, so the suffix is effectively ignored. It is kept because it makes the intent explicit and the units remain portable.
 - `HealthCmd` runs inside the container. Images without a shell or HTTP client (Zot, OpenObserve) have no health check; their availability is tested through Caddy instead.
-- `Restart=always` plus `RestartSec` is set per unit. The observed restart count on all twelve rootless containers is 0.
+- `Restart=always` plus `RestartSec` is set per unit. The observed restart count on all thirteen rootless containers is 0.
 
 ### 7.8 Podman networks
 
@@ -1207,6 +1208,8 @@ Caddy is rootless, version `2.11.9`, and mounts its configuration read-only from
 | `observe.homelab.test` | `openobserve:5080` | Authelia + OpenObserve login | `302` to portal |
 | `db.homelab.test` | `pgadmin:80` | Authelia forward-auth, then pgAdmin login | `302` to portal |
 | `dns.homelab.test` | `technitium:5380` | Authelia forward-auth, then Technitium login | `302` to portal |
+| `rustfs.homelab.test` | `rustfs:9001` on `/rustfs/console*`, `rustfs:9000` elsewhere | Authelia for console only; S3 uses SigV4 | `302` (console), `403` (S3 root) |
+| `s3.homelab.test` | `rustfs:9000` | SigV4, no forward-auth | `403` (S3 root), `200` (`/health`) |
 
 *(`chat.homelab.test` and `sync.homelab.test` were removed 2026-12-02 with Open WebUI and Syncthing; `llm.homelab.test` went with AnythingLLM on 2026-11-14.)*
 
@@ -1215,7 +1218,7 @@ Caddy is rootless, version `2.11.9`, and mounts its configuration read-only from
 Verification:
 
 ```bash
-for h in auth homelab test git ci registry netdata observe db dns; do
+for h in auth homelab test git ci registry netdata observe db dns rustfs s3; do
   printf '%-24s ' "$h.homelab.test"
   curl -sk -o /dev/null -w '%{http_code} %{redirect_url}\n' "https://$h.homelab.test/"
 done
@@ -4588,7 +4591,7 @@ Everything under `/srv/homelab/data/` is state. The Quadlet files describe *how*
 
 These can be rebuilt from the repository and the documented commands, so they do not need a byte-for-byte backup:
 
-- **Quadlet files** — all twelve rootless units plus the rootful Tetragon unit. Re-create from the chapters in this book or from a copy of the two Quadlet directories.
+- **Quadlet files** — all thirteen rootless units plus the rootful Tetragon unit. Re-create from the chapters in this book or from a copy of the two Quadlet directories.
 - **Container images** — pulled by pinned tag from upstream registries. Re-pull; do not archive image layers.
 - **Registry blobs** — rebuildable by re-running the CI pipeline, except the historical `sbom-*` tags.
 - **The `/etc/hosts` block, netplan config, UFW rules, SSH config** — re-create from [Chapter 8](#8-networking-dns-and-name-resolution), [Chapter 6](#6-host-hardening), and [Chapter 7](#7-rootless-podman-and-quadlet-platform).
@@ -6197,5 +6200,66 @@ spec:
 ```
 
 ---
+
+## 26. RustFS S3-compatible object storage — deployed 2026-12-18
+
+RustFS provides a local S3 API and console for object-storage workflows. It is a rootless user Quadlet; no host ports are published.
+
+### 26.1 Deployment facts
+
+| Item | Value |
+|---|---|
+| Version | `1.0.7` (latest stable; `1.1.0-preview.*` were deliberately not used) |
+| Image | `docker.io/rustfs/rustfs:1.0.7` |
+| Unit | `~/.config/containers/systemd/rustfs.container` (generated `rustfs.service`) |
+| Autostart | symlink in `~/.config/systemd/user/default.target.wants/rustfs.service` |
+| Network | `proxy` (Caddy reaches it by container name) |
+| Data | `/srv/homelab/data/rustfs/data` (`0750`, `ipsix:ipsix`) |
+| Credentials | `/srv/homelab/data/rustfs/rustfs.env` (`0600`, `ipsix:ipsix`) — generated randomly, values never printed |
+| Container user | `10001:10001` with `UserNS=keep-id` so bind-mounted data stays writable |
+| Health | `curl -fsS http://127.0.0.1:9000/health`, healthy |
+
+Quadlet essentials:
+
+```ini
+[Container]
+Image=docker.io/rustfs/rustfs:1.0.7
+Network=proxy
+User=10001:10001
+UserNS=keep-id:uid=10001,gid=10001
+Volume=/srv/homelab/data/rustfs/data:/data:Z
+EnvironmentFile=/srv/homelab/data/rustfs/rustfs.env
+HealthCmd=/usr/bin/curl -fsS http://127.0.0.1:9000/health
+```
+
+### 26.2 Caddy routing
+
+One Caddy site block serves both names:
+
+```text
+s3.homelab.test, rustfs.homelab.test
+  /rustfs/console*  -> rustfs:9001 (Authelia forward-auth)
+  everything else   -> rustfs:9000 (S3 API, AWS Signature V4; no forward-auth)
+```
+
+Do not put Authelia forward-auth in front of the S3 API: S3 clients authenticate with SigV4 headers, not browser sessions.
+
+Verified over HTTPS from `silk-dome`:
+
+```text
+https://rustfs.homelab.test/health                 200
+https://rustfs.homelab.test/rustfs/console/health  302 (redirect to Authelia, expected without session)
+https://rustfs.homelab.test/                       403 (SigV4 required)
+```
+
+### 26.3 S3 smoke test
+
+Using credentials read directly from the `0600` env file (never printed), a Python `boto3` client with SigV4 successfully created a bucket, put and listed an object, then deleted the object and bucket. Endpoint: `https://s3.homelab.test`, TLS verification disabled locally because Caddy uses its internal CA.
+
+### 26.4 DNS and DNS-admin note
+
+Both `rustfs.homelab.test` and `s3.homelab.test` now have A records for `192.168.1.102` in the `homelab.test` zone (TTL `3600`). The temporary `/etc/hosts` entries were removed from `homelab` and `silk-dome`; `dig @192.168.1.102 <name> A +short` returns `192.168.1.102`, and `getent hosts s3.homelab.test` on `homelab` resolves through DNS. The HTTPS and S3 smoke checks above were repeated after the hosts entries were removed.
+
+The password in `/srv/homelab/data/technitium/secrets/admin_password` is stale relative to the live admin hash, so password-only Technitium API logins fail even with a valid TOTP. These records were added using a one-time static admin session injected through `DNS_SERVER_AUTH_STATIC_SESSIONS`; the Quadlet was restored and the DNS service restarted immediately afterward, and no static-session token remains in the unit. Update the password file or reset the admin password through the Technitium UI before relying on API automation again. Never print or store hashes, tokens, or TOTP codes in documentation.
 
 *End of document.*

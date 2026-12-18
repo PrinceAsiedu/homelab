@@ -159,10 +159,11 @@ TLS is the Caddy **internal CA**. Expected unauthenticated response codes are th
 | `observe.homelab.test` | `openobserve:5080` | Authelia forward-auth **plus** OpenObserve login | 302 → `auth.homelab.test` |
 | `db.homelab.test` | `pgadmin:80` | Authelia forward-auth **plus** pgAdmin login | 302 → `auth.homelab.test` |
 | `dns.homelab.test` | `technitium:5380` | Authelia forward-auth **plus** Technitium login | 302 → `auth.homelab.test` |
-| `rustfs.homelab.test` | `/` -> 308 `/rustfs/console/`; console -> `rustfs:9001`; other paths -> `rustfs:9000` | Authelia for console only; S3 uses SigV4 | 308 (`/`), 302 (console), 403 (S3 paths), 200 (`/health`) |
+| `rustfs.homelab.test` | GET/HEAD `/` -> 308 `/rustfs/console/`; console -> `rustfs:9001`; other paths (incl. `POST /` STS login) -> `rustfs:9000` | Authelia for console only; S3/STS uses SigV4 | 308 (`/` GET/HEAD), 302 (console), 403 (S3 paths), 200 (`/health`) |
 | `s3.homelab.test` | `rustfs:9000` | SigV4, no forward-auth | 403 (S3 root), 200 (`/health`) |
 
 The bare `rustfs.homelab.test/` path is a Caddy-level 308 redirect to the console; it does not reach RustFS. `s3.homelab.test` has no such redirect and remains API-only.
+The redirect is limited to `GET`/`HEAD`; `POST /` is the console's signed STS `AssumeRole` request and must reach RustFS. Console login fields: **Account** = `RUSTFS_ACCESS_KEY`, **Key** = `RUSTFS_SECRET_KEY` from `/srv/homelab/data/rustfs/rustfs.env` (`0600`, never printed). A signed `AssumeRole` through `https://rustfs.homelab.test/` succeeds with those values.
 
 *(removed: `llm.homelab.test` with AnythingLLM 2026-11-14; `chat.homelab.test` and `sync.homelab.test` with Open WebUI and Syncthing 2026-12-02)*
 

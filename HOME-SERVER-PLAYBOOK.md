@@ -6238,29 +6238,42 @@ One Caddy site block serves both names:
 
 ```text
 s3.homelab.test, rustfs.homelab.test
-  rustfs.homelab.test /  -> 308 redirect to /rustfs/console/
-  /rustfs/console*       -> rustfs:9001 (Authelia forward-auth)
-  everything else        -> rustfs:9000 (S3 API, AWS Signature V4; no forward-auth)
+  rustfs.homelab.test GET/HEAD /  -> 308 redirect to /rustfs/console/
+  /rustfs/console*                -> rustfs:9001 (Authelia forward-auth)
+  everything else                 -> rustfs:9000 (S3 API, AWS Signature V4; no forward-auth)
 ```
 
 Do not put Authelia forward-auth in front of the S3 API: S3 clients authenticate with SigV4 headers, not browser sessions.
 
 Define a multi-matcher named matcher with a block. A one-liner like `@rustfsRoot host example.test path /` is parsed as a single `host` matcher with extra values, not as `host` AND `path`; that made the redirect catch `/health` until it was changed to block form.
+The root redirect is restricted to `method GET HEAD`. The console login form signs a `POST /` STS `AssumeRole` request with the entered credentials; redirecting that POST broke login with `401`. `POST /` must reach the S3 API on `rustfs:9000`.
 
 Verified over HTTPS from `silk-dome`:
 
 ```text
 https://rustfs.homelab.test/                       308 (redirect to /rustfs/console/)
+POST https://rustfs.homelab.test/                  reaches RustFS STS; signed AssumeRole succeeds
 https://rustfs.homelab.test/health                 200
 https://rustfs.homelab.test/rustfs/console/health  302 (redirect to Authelia, expected without session)
 https://s3.homelab.test/                           403 (SigV4 required)
 ```
 
-### 26.3 S3 smoke test
+### 26.3 Console login
+
+The console shows two fields, **Account** and **Key**. Enter the root S3 values:
+
+| Console field | Value source |
+| --- | --- |
+| Account | `RUSTFS_ACCESS_KEY` in `/srv/homelab/data/rustfs/rustfs.env` |
+| Key | `RUSTFS_SECRET_KEY` in `/srv/homelab/data/rustfs/rustfs.env` |
+
+The env file is mode `0600`; read it directly on `homelab` and never print or paste the values into documentation. The upstream defaults `rustfsadmin` / `rustfsadmin` do not apply because random values were generated at deployment. An existing Authelia session means the browser may go straight to the RustFS login without a visible Authelia redirect; a private window will show the `302` to `auth.homelab.test`. Root credentials from env cannot be rotated while the server runs. A signed STS `AssumeRole` through `https://rustfs.homelab.test/` was verified to succeed with these values.
+
+### 26.4 S3 smoke test
 
 Using credentials read directly from the `0600` env file (never printed), a Python `boto3` client with SigV4 successfully created a bucket, put and listed an object, then deleted the object and bucket. Endpoint: `https://s3.homelab.test`, TLS verification disabled locally because Caddy uses its internal CA.
 
-### 26.4 DNS and DNS-admin note
+### 26.5 DNS and DNS-admin note
 
 Both `rustfs.homelab.test` and `s3.homelab.test` now have A records for `192.168.1.102` in the `homelab.test` zone (TTL `3600`). The temporary `/etc/hosts` entries were removed from `homelab` and `silk-dome`; `dig @192.168.1.102 <name> A +short` returns `192.168.1.102`, and `getent hosts s3.homelab.test` on `homelab` resolves through DNS. The HTTPS and S3 smoke checks above were repeated after the hosts entries were removed.
 

@@ -97,13 +97,13 @@ Twelve rootless containers run under `ipsix`; one rootful container runs as a de
 |---|---|---|---|---|
 | `caddy` | `docker.io/library/caddy:2.11.9` | `proxy` | `0.0.0.0:80`, `0.0.0.0:443` | Up, **healthy** |
 | `authelia` | `docker.io/authelia/authelia:4.39.28` | `proxy` | `127.0.0.1:9091` | Up, **healthy** |
-| `forgejo` | `codeberg.org/forgejo/forgejo:17.0.1-rootless` | `proxy`, `internal` | `192.168.1.102:2222` (SSH) | Up, **healthy** |
-| `woodpecker-server` | `docker.io/woodpeckerci/woodpecker-server:v3.20.1` | `ci`, `proxy` | none published | Up |
-| `woodpecker-agent` | `docker.io/woodpeckerci/woodpecker-agent:v3.20.1` | `ci` | none published | Up |
+| `forgejo` | `codeberg.org/forgejo/forgejo:17.0.2-rootless` | `proxy`, `internal` | `192.168.1.102:2222` (SSH) | Up, **healthy** |
+| `woodpecker-server` | `docker.io/woodpeckerci/woodpecker-server:v3.21.0` | `ci`, `proxy` | none published | Up |
+| `woodpecker-agent` | `docker.io/woodpeckerci/woodpecker-agent:v3.21.0` | `ci` | none published | Up |
 | `zot` | `ghcr.io/project-zot/zot:v2.1.23` | `proxy` | none published | Up |
-| `netdata` | `docker.io/netdata/netdata:v2.12.3` | `proxy` | none published | Up, **healthy** |
-| `openobserve` | `public.ecr.aws/zinclabs/openobserve:v1.1.2` | `proxy` | none published | Up |
-| `alloy` | `docker.io/grafana/alloy:v1.21.3` | `proxy` | none published | Up |
+| `netdata` | `docker.io/netdata/netdata:v2.13.0` | `proxy` | none published | Up, **healthy** |
+| `openobserve` | `public.ecr.aws/zinclabs/openobserve:v1.2.0` | `proxy` | none published | Up |
+| `alloy` | `docker.io/grafana/alloy:v1.22.0` | `proxy` | none published | Up |
 | `pgadmin` | `docker.io/dpage/pgadmin4:9.19.0` | `proxy`, `data` | none published (behind Caddy) | Up |
 | `postgres` | `docker.io/library/postgres:18.7-trixie` | `data` | none published | Up, **healthy** |
 | `technitium` | `docker.io/technitium/dns-server:15.6.2` | `proxy` | `192.168.1.102:53` (tcp+udp), `127.0.0.1:5380` | Up, **healthy** |
@@ -521,6 +521,7 @@ wireplumber       0.5.13-1ubuntu1.1      # present again; user units active
 
 | Date | Change |
 |---|---|
+| 2026-12-18 | Routine security-maintenance updates (rootless services): Forgejo 17.0.1-rootless -> 17.0.2-rootless; Woodpecker server+agent v3.20.1 -> v3.21.0; Netdata v2.12.3 -> v2.13.0; OpenObserve v1.1.2 -> v1.2.0; Alloy v1.21.3 -> v1.22.0. Quadlets updated, images pulled, services restarted and verified. Caddy/Authelia/Zot/Technitium/Postgres/pgAdmin/Tetragon already latest. Old images retained for rollback. |
 | 2026-12-02 | Removed the temporary local RAG experiment from `silk-dome`: AnythingLLM 1.20.0 quadlet/container/image, all `~/.local/share/anythingllm` data, autostart symlink, Ollama service/binary/systemd units, `ollama` user/group, local models under `/usr/share/ollama` and `~/.ollama`, `~/knowledge-sources`, and `/etc/sysctl.d/99-llm-memory.conf`. Restored `vm.swappiness=60`, `vm.vfs_cache_pressure=100`; ports 3001/11434 closed; `~/Desktop/Books` untouched. |
 | 2026-12-02 | Removed the remaining knowledge-base stack from this host at the operator's request: containers `open-webui` and `syncthing`, their quadlets, images (4.65 GB + 49.6 MB), data trees `/srv/homelab/data/{open-webui,syncthing,knowledge}` (5.6 GB of PDFs), the `chat`/`sync` Caddy vhosts and Technitium records, UFW rules 10-13 (8080, 22000 tcp/udp, 21027), and the leftover backup directories. The 205 PDFs were verified present on `silk-dome` before deletion. Container count is now 12 rootless + 1 rootful; disk use fell from 58 GB to 48 GB. The knowledge base now runs entirely on the laptop. |
 | 2026-12-01 | Published Forgejo's built-in SSH server on `192.168.1.102:2222` by adding `PublishPort=192.168.1.102:2222:2222` to the Forgejo Quadlet (`START_SSH_SERVER=true`, `SSH_PORT`/`SSH_LISTEN_PORT=2222` were already set). `podman port forgejo` now shows `2222/tcp -> 192.168.1.102:2222`, `ss` confirms the listener, TCP is open and the SSH banner/auth responds (`Permission denied (publickey)` without a key is expected). SSH key `GitOps` is added and verified. Clone URL is `ssh://git@git.homelab.test:2222/BM6/REPO.git`. Repos are now documented as private, mirroring, and CI-green. |

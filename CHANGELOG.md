@@ -8,6 +8,22 @@
 
 ---
 
+## 2026-12-18
+
+### Routine service updates (security-maintenance)
+
+Updated selected rootless services to current stable releases; no config/schema changes intended.
+
+- `forgejo`: `codeberg.org/forgejo/forgejo:17.0.1-rootless` -> `17.0.2-rootless` (patch). Pulled, quadlet updated, restarted, healthy (`/api/healthz` 200).
+- `woodpecker-server` + `woodpecker-agent`: `v3.20.1` -> `v3.21.0` (both updated together). Pulled, quadlets updated, restarted, `ci.homelab.test/healthz` 204.
+- `netdata`: `v2.12.3` -> `v2.13.0`. Pulled, quadlet updated, restarted, healthy.
+- `openobserve`: `public.ecr.aws/zinclabs/openobserve:v1.1.2` -> `v1.2.0`. Pulled, quadlet updated, restarted, container up (`/healthz` behind auth returns redirect as before).
+- `alloy`: `docker.io/grafana/alloy:v1.21.3` -> `v1.22.0`. Pulled, quadlet updated, restarted.
+
+Already at latest stable (no change): Caddy 2.11.9, Authelia 4.39.28, Zot 2.1.23, Technitium 15.6.2, Postgres 18.7-trixie, pgAdmin 9.19.0, Tetragon v1.8.0.
+
+Notes: Forgejo restart briefly interrupted SSH git access during the update (explains a transient `Connection refused`/reset seen from `silk-dome`). Old images remain locally for rollback; quadlet backups were created as `*.container.bak.<timestamp>`.
+
 ## 2026-12-02
 
 ### Temporary local RAG experiment removed

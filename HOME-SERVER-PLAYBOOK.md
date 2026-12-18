@@ -170,13 +170,13 @@ Twelve rootless containers run under `ipsix`; one rootful container runs as a de
 |---|---|---|---|---|
 | `caddy` | `docker.io/library/caddy:2.11.9` | `proxy` | `0.0.0.0:80`, `0.0.0.0:443` | Up, healthy |
 | `authelia` | `docker.io/authelia/authelia:4.39.28` | `proxy` | `127.0.0.1:9091` | Up, healthy |
-| `forgejo` | `codeberg.org/forgejo/forgejo:17.0.1-rootless` | `proxy`, `internal` | `192.168.1.102:2222` (SSH) | Up, healthy |
-| `woodpecker-server` | `docker.io/woodpeckerci/woodpecker-server:v3.20.1` | `ci`, `proxy` | none published | Up |
-| `woodpecker-agent` | `docker.io/woodpeckerci/woodpecker-agent:v3.20.1` | `ci` | none published | Up |
+| `forgejo` | `codeberg.org/forgejo/forgejo:17.0.2-rootless` | `proxy`, `internal` | `192.168.1.102:2222` (SSH) | Up, healthy |
+| `woodpecker-server` | `docker.io/woodpeckerci/woodpecker-server:v3.21.0` | `ci`, `proxy` | none published | Up |
+| `woodpecker-agent` | `docker.io/woodpeckerci/woodpecker-agent:v3.21.0` | `ci` | none published | Up |
 | `zot` | `ghcr.io/project-zot/zot:v2.1.23` | `proxy` | none published | Up |
-| `netdata` | `docker.io/netdata/netdata:v2.12.3` | `proxy` | none published | Up, healthy |
-| `openobserve` | `public.ecr.aws/zinclabs/openobserve:v1.1.2` | `proxy` | none published | Up |
-| `alloy` | `docker.io/grafana/alloy:v1.21.3` | `proxy` | none published | Up |
+| `netdata` | `docker.io/netdata/netdata:v2.13.0` | `proxy` | none published | Up, healthy |
+| `openobserve` | `public.ecr.aws/zinclabs/openobserve:v1.2.0` | `proxy` | none published | Up |
+| `alloy` | `docker.io/grafana/alloy:v1.22.0` | `proxy` | none published | Up |
 | `pgadmin` | `docker.io/dpage/pgadmin4:9.19.0` | `proxy`, `data` | none published (behind Caddy) | Up |
 | `postgres` | `docker.io/library/postgres:18.7-trixie` | `data` | none published | Up, healthy |
 | `technitium` | `docker.io/technitium/dns-server:15.6.2` | `proxy` | `192.168.1.102:53` (tcp+udp), `127.0.0.1:5380` | Up, healthy |
@@ -812,13 +812,13 @@ journalctl --user -u <service>.service -n 100 --no-pager
 |---|---|---|---|---|
 | `caddy.service` | `docker.io/library/caddy:2.11.9` | `caddy` | `proxy` | `80:80`, `443:443` |
 | `authelia.service` | `docker.io/authelia/authelia:4.39.28` | `authelia` | `proxy` | `127.0.0.1:9091:9091` |
-| `forgejo.service` | `codeberg.org/forgejo/forgejo:17.0.1-rootless` | `forgejo` | `proxy`, `internal` | none |
-| `woodpecker-server.service` | `docker.io/woodpeckerci/woodpecker-server:v3.20.1` | `woodpecker-server` | `ci`, `proxy` | none |
-| `woodpecker-agent.service` | `docker.io/woodpeckerci/woodpecker-agent:v3.20.1` | `woodpecker-agent` | `ci` | none |
+| `forgejo.service` | `codeberg.org/forgejo/forgejo:17.0.2-rootless` | `forgejo` | `proxy`, `internal` | none |
+| `woodpecker-server.service` | `docker.io/woodpeckerci/woodpecker-server:v3.21.0` | `woodpecker-server` | `ci`, `proxy` | none |
+| `woodpecker-agent.service` | `docker.io/woodpeckerci/woodpecker-agent:v3.21.0` | `woodpecker-agent` | `ci` | none |
 | `zot.service` | `ghcr.io/project-zot/zot:v2.1.23` | `zot` | `proxy` | none |
-| `netdata.service` | `docker.io/netdata/netdata:v2.12.3` | `netdata` | `proxy` | none |
-| `openobserve.service` | `public.ecr.aws/zinclabs/openobserve:v1.1.2` | `openobserve` | `proxy` | none |
-| `alloy.service` | `docker.io/grafana/alloy:v1.21.3` | `alloy` | `proxy` | none |
+| `netdata.service` | `docker.io/netdata/netdata:v2.13.0` | `netdata` | `proxy` | none |
+| `openobserve.service` | `public.ecr.aws/zinclabs/openobserve:v1.2.0` | `openobserve` | `proxy` | none |
+| `alloy.service` | `docker.io/grafana/alloy:v1.22.0` | `alloy` | `proxy` | none |
 | `tetragon.service` (rootful) | `quay.io/cilium/tetragon:v1.8.0` | `tetragon` | `none` | none |
 
 Backup copies of earlier unit revisions exist alongside the live files, for example `caddy.container.bak.2026-11-09`. They are inactive because their names do not end in `.container`.
@@ -1597,8 +1597,8 @@ Forgejo is the source-control foundation. It hosts the repositories that Woodpec
 | Item | Value |
 |---|---|
 | URL | `https://git.homelab.test` |
-| Version | `17.0.1-rootless` |
-| Image | `codeberg.org/forgejo/forgejo:17.0.1-rootless` |
+| Version | `17.0.2-rootless` |
+| Image | `codeberg.org/forgejo/forgejo:17.0.2-rootless` |
 | Container user | uid/gid 1000 inside, mapped to host `ipsix` |
 | Database | SQLite at `/var/lib/gitea/data/gitea.db` |
 | Data root | `/srv/homelab/data/forgejo` |
@@ -1617,7 +1617,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Container]
-Image=codeberg.org/forgejo/forgejo:17.0.1-rootless
+Image=codeberg.org/forgejo/forgejo:17.0.2-rootless
 ContainerName=forgejo
 
 # Rootless image runs as uid/gid 1000 inside. keep-id keeps that identity
@@ -1989,8 +1989,8 @@ Forgejo --webhook--> Caddy (ci.homelab.test/api/hook)
 
 | Item | Server | Agent |
 |---|---|---|
-| Version | `v3.20.1` | `v3.20.1` |
-| Image | `docker.io/woodpeckerci/woodpecker-server:v3.20.1` | `docker.io/woodpeckerci/woodpecker-agent:v3.20.1` |
+| Version | `v3.21.0` | `v3.21.0` |
+| Image | `docker.io/woodpeckerci/woodpecker-server:v3.21.0` | `docker.io/woodpeckerci/woodpecker-agent:v3.21.0` |
 | Networks | `ci`, `proxy` | `ci` |
 | Host ports | none | none |
 | Data | `/srv/homelab/data/woodpecker/server` | `/srv/homelab/data/woodpecker/agent` |
@@ -2007,7 +2007,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Container]
-Image=docker.io/woodpeckerci/woodpecker-server:v3.20.1
+Image=docker.io/woodpeckerci/woodpecker-server:v3.21.0
 ContainerName=woodpecker-server
 
 Network=ci
@@ -2063,7 +2063,7 @@ Requires=podman.socket
 Wants=network-online.target
 
 [Container]
-Image=docker.io/woodpeckerci/woodpecker-agent:v3.20.1
+Image=docker.io/woodpeckerci/woodpecker-agent:v3.21.0
 ContainerName=woodpecker-agent
 
 Network=ci
@@ -3204,7 +3204,7 @@ There is **no Prometheus, Grafana, Loki, or Tempo**. OpenObserve is the single b
 |---|---|
 | URL | `https://netdata.homelab.test` |
 | Version | `v2.12.3` |
-| Image | `docker.io/netdata/netdata:v2.12.3` |
+| Image | `docker.io/netdata/netdata:v2.13.0` |
 | Network | `proxy` |
 | Host ports | none |
 | Auth | Caddy forward-auth (Authelia) |
@@ -3221,7 +3221,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Container]
-Image=docker.io/netdata/netdata:v2.12.3
+Image=docker.io/netdata/netdata:v2.13.0
 ContainerName=netdata
 
 # Only the proxy network: the web UI is reachable from Caddy by name and is
@@ -3284,8 +3284,8 @@ curl -sk -o /dev/null -w '%{http_code}\n' https://netdata.homelab.test/   # expe
 | Item | Value |
 |---|---|
 | URL | `https://observe.homelab.test` |
-| Version | `v1.1.2` |
-| Image | `public.ecr.aws/zinclabs/openobserve:v1.1.2` |
+| Version | `v1.2.0` |
+| Image | `public.ecr.aws/zinclabs/openobserve:v1.2.0` |
 | Network | `proxy` |
 | Host ports | none |
 | Auth | Caddy forward-auth (Authelia) + OpenObserve's own login |
@@ -3301,7 +3301,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Container]
-Image=public.ecr.aws/zinclabs/openobserve:v1.1.2
+Image=public.ecr.aws/zinclabs/openobserve:v1.2.0
 ContainerName=openobserve
 
 # Only the proxy network: the UI is reached through Caddy by name and is never
@@ -3362,7 +3362,7 @@ Alloy is the log shipper. It tails two JSON logs and forwards them to OpenObserv
 | Item | Value |
 |---|---|
 | Version | `v1.21.3` |
-| Image | `docker.io/grafana/alloy:v1.21.3` |
+| Image | `docker.io/grafana/alloy:v1.22.0` |
 | Network | `proxy` |
 | Host ports | none |
 | Config | `/srv/homelab/data/alloy/config.alloy` |
@@ -3377,7 +3377,7 @@ After=network-online.target openobserve.service
 Wants=network-online.target
 
 [Container]
-Image=docker.io/grafana/alloy:v1.21.3
+Image=docker.io/grafana/alloy:v1.22.0
 ContainerName=alloy
 
 Network=proxy

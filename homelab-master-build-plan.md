@@ -39,21 +39,19 @@ This plan is the original build sequence. The live source of truth for what is r
 5. **Stage 26 Availability monitoring (Uptime Kuma)** — not deployed.
 6. **Stage 28 Metrics endpoints on the stack** — not deployed (config work: expose/scrape Caddy/Forgejo/Zot/Authelia/Podman metrics).
 7. **Stage 29 Traces (Tempo)** — not deployed.
-8. **Stage 32 Vaultwarden** — not deployed (personal services phase).
-9. **Stage 33 Jellyfin** — not deployed.
-10. **Stage 34 Nextcloud** — not deployed.
-11. **Stage 35 Immich** — not deployed.
-12. **Stage 36 Paperless-ngx** — not deployed.
-13. **Stage 42 Backups** — not deployed (**critical gap given failing `/dev/sda` SMART**).
-14. **Stage 43 Database backups** — not deployed.
-15. **Stage 44 Disaster recovery drill** — not deployed.
+8. **Stage 30 Nextcloud** — not deployed (personal services phase; only personal service still in plan).
+9. **Stage 42 Backups** — not deployed (**critical gap given failing `/dev/sda` SMART**).
+10. **Stage 43 Database backups** — not deployed.
+11. **Stage 44 Disaster recovery drill** — not deployed.
+
+**Removed from plan (2026-12-18, by decision):** Vaultwarden, Jellyfin, Immich, Paperless-ngx.
 
 **Explicitly not planned as active now:** Grype, CodeQL service, Kyverno runtime, Tracee, Falco, Harbor, Prometheus/Grafana/Loki/Tempo as a separate stack (OpenObserve/Alloy/Netdata cover current needs), any knowledge-base/LLM service on this host.
 
 **Recommended next service deployments (priority order):**
 - First: **Backups + DB backups + restore drill (Stages 42-44)** — the disk is marginal and no off-host copy exists.
 - Then: **Uptime Kuma (Stage 26)** for simple availability visibility, and/or **Stage 28 metrics endpoints** to complete observability.
-- Then: personal services (Vaultwarden first if passwords/secrets need a home, then others as needed).
+- Then: **Nextcloud (Stage 30)** only if needed.
 - Defer: Dependency-Track/GUAC/Tempo until there is a concrete use; they add maintenance.
 
 ---
@@ -534,11 +532,7 @@ sudo mkdir -p \
   /srv/homelab/data/zot/registry \
   /srv/homelab/data/dependency-track \
   /srv/homelab/data/guac \
-  /srv/homelab/data/vaultwarden \
   /srv/homelab/data/nextcloud \
-  /srv/homelab/data/jellyfin/{config,cache} \
-  /srv/homelab/data/immich \
-  /srv/homelab/data/paperless \
   /srv/homelab/data/grafana \
   /srv/homelab/data/prometheus \
   /srv/homelab/data/loki \
@@ -3811,125 +3805,6 @@ policy.
 
 ---
 
-# 32. Stage 28 — Vaultwarden
-
-Vaultwarden supports Docker and Podman.
-
-Official reference:
-
-https://github.com/dani-garcia/vaultwarden
-
-Create:
-
-```text
-/srv/homelab/data/vaultwarden
-```
-
-Quadlet:
-
-```ini
-[Unit]
-Description=Vaultwarden
-After=network-online.target
-Wants=network-online.target
-
-[Container]
-Image=docker.io/vaultwarden/server:1.37.5
-ContainerName=vaultwarden
-
-Network=proxy
-
-Volume=/srv/homelab/data/vaultwarden:/data:Z
-
-Environment=DOMAIN=https://vault.homelab.test
-
-[Service]
-Restart=always
-TimeoutStartSec=300
-
-[Install]
-WantedBy=default.target
-```
-
-Caddy:
-
-```caddyfile
-vault.homelab.test {
-    tls internal
-    reverse_proxy vaultwarden:80
-}
-```
-
-Do not expose Vaultwarden directly on a host port.
-
-Treat its data as highly sensitive and back it up before using it for real credentials.
-
----
-
-# 33. Stage 29 — Jellyfin
-
-Jellyfin officially documents Podman and Quadlet.
-
-Official reference:
-
-https://jellyfin.org/docs/general/installation/container/
-
-Create:
-
-```text
-/srv/homelab/data/jellyfin/config
-/srv/homelab/data/jellyfin/cache
-```
-
-Media directory:
-
-```text
-/srv/homelab/media
-```
-
-Quadlet:
-
-```ini
-[Unit]
-Description=Jellyfin
-After=network-online.target
-Wants=network-online.target
-
-[Container]
-Image=docker.io/jellyfin/jellyfin:10.11.11
-ContainerName=jellyfin
-
-Network=proxy
-
-UserNS=keep-id
-
-Volume=/srv/homelab/data/jellyfin/config:/config:Z
-Volume=/srv/homelab/data/jellyfin/cache:/cache:Z
-Volume=/srv/homelab/media:/media:Z,ro
-
-PublishPort=8096:8096
-
-[Service]
-Restart=always
-TimeoutStartSec=300
-SuccessExitStatus=0 143
-
-[Install]
-WantedBy=default.target
-```
-
-For normal web access, prefer:
-
-```text
-Caddy → Jellyfin
-```
-
-rather than exposing 8096 to the LAN.
-
-Hardware acceleration requires separate device configuration and should be added only after verifying the host's available GPU devices.
-
----
-
 # 34. Stage 30 — Nextcloud
 
 Nextcloud is a multi-component application.
@@ -3976,91 +3851,6 @@ Use the current official Nextcloud container/deployment documentation for the ex
 Do not copy an old Compose file into Quadlet blindly.
 
 Translate the current upstream components into separate Quadlets only after verifying the image tags, environment variables, health checks and required dependencies.
-
----
-
-# 35. Stage 31 — Immich
-
-Immich is also a multi-container system.
-
-Current Immich documentation recommends Docker Compose for production.
-
-Official documentation:
-
-https://docs.immich.app/install/docker-compose
-
-Current architecture includes:
-
-```text
-immich-server
-immich-machine-learning
-PostgreSQL
-Redis
-```
-
-Pinned Immich images at the 2026-11-09 baseline:
-
-```text
-ghcr.io/immich-app/immich-server:v3.3.6
-ghcr.io/immich-app/immich-machine-learning:v3.3.6
-```
-
-Immich requires its own PostgreSQL image with the vector extension. Pin the exact image tag from the release Compose file; do not substitute stock `postgres` or `redis` tags. Pin the Redis image tag from the same release definition.
-
-Immich's current requirements explicitly call out Docker Compose and recommend local storage for PostgreSQL rather than network shares.
-
-Because this host has a 500 GB HDD and only 16 GB RAM, Immich should be delayed until:
-
-1. the infrastructure services work
-2. storage backup exists
-3. resource usage has been measured
-
-Use the current release Compose definition as the source of truth and translate it into Quadlet only after confirming all components.
-
-Do not use an old `main` branch Compose file as a production definition.
-
----
-
-# 36. Stage 32 — Paperless-ngx
-
-Paperless is another multi-container application.
-
-Target:
-
-```text
-https://docs.homelab.test
-```
-
-Expected architecture:
-
-```text
-Caddy
-  |
-Paperless
-  |
-PostgreSQL
-  |
-Redis
-```
-
-Pinned Paperless image at the 2026-11-09 baseline:
-
-```text
-ghcr.io/paperless-ngx/paperless-ngx:3.4.2
-```
-
-Pin PostgreSQL and Redis to the majors named in the matching Paperless release documentation.
-
-Deploy after the core platform is stable.
-
-Keep:
-
-```text
-database
-redis
-```
-
-off the proxy network.
 
 ---
 
@@ -4959,13 +4749,10 @@ Dependency-Track
 GUAC
 ```
 
-## Tier 3 — heavier personal services
+## Tier 3 — personal services
 
 ```text
 Nextcloud
-Immich
-Jellyfin
-Paperless
 ```
 
 ## Tier 4 — advanced security
@@ -5056,11 +4843,7 @@ H. RUNTIME SECURITY
    v
 I. PERSONAL SERVICES
    |
-   +-- Vaultwarden
-   +-- Jellyfin
    +-- Nextcloud
-   +-- Immich
-   +-- Paperless
    |
    v
 J. DNS
@@ -5205,11 +4988,7 @@ service start.
 ## Personal services
 
 ```text
-[ ] Vaultwarden
-[ ] Jellyfin
 [ ] Nextcloud
-[ ] Immich
-[ ] Paperless
 ```
 
 ## DNS
@@ -5263,8 +5042,7 @@ Examples:
 Podman
 Caddy
 Forgejo
-Jellyfin
-Vaultwarden
+Nextcloud
 Prometheus
 Grafana
 OpenTelemetry Collector
@@ -5278,8 +5056,6 @@ For these, the upstream deployment definition is the source of truth:
 Dependency-Track
 GUAC
 Nextcloud
-Immich
-Paperless-ngx
 Tempo
 Loki multi-component deployments
 ```
@@ -5374,21 +5150,11 @@ OpenTelemetry Collector:
 
 https://opentelemetry.io/docs/collector/install/docker/
 
-Jellyfin containers:
-
-https://jellyfin.org/docs/general/installation/container/
-
-Vaultwarden:
-
-https://github.com/dani-garcia/vaultwarden
 
 AdGuard Home:
 
 https://adguard-dns.io/kb/adguard-home/getting-started/
 
-Immich:
-
-https://docs.immich.app/install/docker-compose
 
 ---
 
@@ -5474,7 +5240,7 @@ newest non-pre-release patch
         that has a fixed successor
 ```
 
-A pin may deliberately stay on an older major when the application's compatibility matrix requires it (PostgreSQL, Redis, Immich's PostgreSQL, and similar). Compatibility wins over recency; `latest` never wins.
+A pin may deliberately stay on an older major when the application's compatibility matrix requires it (PostgreSQL, Redis, and similar). Compatibility wins over recency; `latest` never wins.
 
 ## 55.2 Pinned image table
 
@@ -5488,8 +5254,6 @@ A pin may deliberately stay on an older major when the application's compatibili
 | Alloy | `docker.io/grafana/alloy` | `v1.21.3` | Log shipping (§27) |
 | Tetragon | `quay.io/cilium/tetragon` | `v1.8.0` | Runtime security (§31); **rootful** Quadlet, the one documented exception |
 | Uptime Kuma | `docker.io/louislam/uptime-kuma` | `2.5.9` | Optional availability UI (§30); not deployed |
-| Vaultwarden | `docker.io/vaultwarden/server` | `1.37.5` | |
-| Jellyfin | `docker.io/jellyfin/jellyfin` | `10.11.11` | |
 | Authelia | `docker.io/authelia/authelia` | `4.39.28` | |
 | Dependency-Track API | `docker.io/dependencytrack/apiserver` | `5.2.1` | |
 | Dependency-Track Frontend | `docker.io/dependencytrack/frontend` | `5.2.1` | |
@@ -5499,9 +5263,6 @@ A pin may deliberately stay on an older major when the application's compatibili
 | Woodpecker clone plugin | `docker.io/woodpeckerci/plugin-git` | `2.11.0` | Set via `WOODPECKER_DEFAULT_CLONE_PLUGIN`; upstream default is unpinned. Must be 2.x on a 3.x server (§14.4) |
 | Zot registry | `ghcr.io/project-zot/zot` | `v2.1.23` | Full image; `zot-minimal` has no ui/search/metrics/scrub |
 | Nextcloud | `docker.io/library/nextcloud` | `35.0.2-apache` | |
-| Immich Server | `ghcr.io/immich-app/immich-server` | `v3.3.6` | |
-| Immich ML | `ghcr.io/immich-app/immich-machine-learning` | `v3.3.6` | |
-| Paperless-ngx | `ghcr.io/paperless-ngx/paperless-ngx` | `3.4.2` | |
 | Alpine (tests) | `docker.io/library/alpine` | `3.24.4` | Smoke tests and registry proof only |
 | PostgreSQL | `docker.io/library/postgres` | `18.6` | Only where the app supports major 18 |
 | Redis | `docker.io/library/redis` | `8.10.3` | Only where the app supports major 8 |
@@ -5757,8 +5518,7 @@ temperature_coretemp-isa-0000_temp1_Package_id_0
 
 At idle on an i7-2630QM this is not normal. It points at dried thermal paste, a
 blocked fan or a dust-clogged heatsink in a 2011 laptop chassis. Resolve it
-before adding workloads that sustain load (Immich ML inference, Jellyfin
-transcoding). Check with:
+before adding workloads that sustain load. Check with:
 
 ```bash
 for f in /sys/class/hwmon/hwmon*/temp*_input; do

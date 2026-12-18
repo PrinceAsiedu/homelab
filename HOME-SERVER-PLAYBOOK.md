@@ -1208,7 +1208,7 @@ Caddy is rootless, version `2.11.9`, and mounts its configuration read-only from
 | `observe.homelab.test` | `openobserve:5080` | Authelia + OpenObserve login | `302` to portal |
 | `db.homelab.test` | `pgadmin:80` | Authelia forward-auth, then pgAdmin login | `302` to portal |
 | `dns.homelab.test` | `technitium:5380` | Authelia forward-auth, then Technitium login | `302` to portal |
-| `rustfs.homelab.test` | `/` redirects to `/rustfs/console/`; console -> `rustfs:9001`; other paths -> `rustfs:9000` | Authelia for console only; S3 uses SigV4 | `308` (`/`), `302` (console), `403` (S3 paths) |
+| `rustfs.homelab.test` | `rustfs:9001` on `/rustfs/console*`, `rustfs:9000` elsewhere | Authelia for console only; S3 uses SigV4 | `302` (console), `403` (S3 root) |
 | `s3.homelab.test` | `rustfs:9000` | SigV4, no forward-auth | `403` (S3 root), `200` (`/health`) |
 
 *(`chat.homelab.test` and `sync.homelab.test` were removed 2026-12-02 with Open WebUI and Syncthing; `llm.homelab.test` went with AnythingLLM on 2026-11-14.)*
@@ -6238,21 +6238,18 @@ One Caddy site block serves both names:
 
 ```text
 s3.homelab.test, rustfs.homelab.test
-  rustfs.homelab.test GET/HEAD /  -> 308 redirect to /rustfs/console/
-  /rustfs/console*                -> rustfs:9001 (Authelia forward-auth)
-  everything else                 -> rustfs:9000 (S3 API, AWS Signature V4; no forward-auth)
+  /rustfs/console*  -> rustfs:9001 (Authelia forward-auth)
+  everything else   -> rustfs:9000 (S3 API, AWS Signature V4; no forward-auth)
 ```
 
 Do not put Authelia forward-auth in front of the S3 API: S3 clients authenticate with SigV4 headers, not browser sessions.
 
-Define a multi-matcher named matcher with a block. A one-liner like `@rustfsRoot host example.test path /` is parsed as a single `host` matcher with extra values, not as `host` AND `path`; that made the redirect catch `/health` until it was changed to block form.
-The root redirect is restricted to `method GET HEAD`. The console login form signs a `POST /` STS `AssumeRole` request with the entered credentials; redirecting that POST broke login with `401`. `POST /` must reach the S3 API on `rustfs:9000`.
+The console must be opened explicitly at `/rustfs/console/`. There is no bare-root redirect: `rustfs.homelab.test/` and `s3.homelab.test/` are S3 endpoints and return `403 AccessDenied` without SigV4. A root redirect was tried and removed because it intercepted the console's signed `POST /` STS `AssumeRole` login and caused a failed/immediate logout loop. Keep all non-console paths on `rustfs:9000`.
 
 Verified over HTTPS from `silk-dome`:
 
 ```text
-https://rustfs.homelab.test/                       308 (redirect to /rustfs/console/)
-POST https://rustfs.homelab.test/                  reaches RustFS STS; signed AssumeRole succeeds
+https://rustfs.homelab.test/                       403 (SigV4 required)
 https://rustfs.homelab.test/health                 200
 https://rustfs.homelab.test/rustfs/console/health  302 (redirect to Authelia, expected without session)
 https://s3.homelab.test/                           403 (SigV4 required)
